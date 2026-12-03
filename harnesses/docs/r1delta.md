@@ -13,6 +13,20 @@ Omit `--maps` to test a retail map. `--game` defaults to R1Delta's registry
 `InstallPath` (`HKCU\Software\R1Delta`), and `--r1delta` defaults to the newest
 `%LOCALAPPDATA%/R1Delta/app-*`.
 
+- `r1/media/startupvids.txt` is emptied before launch, since R1Delta ignores
+  `-novid` (see [the README](../README.md)). Use `--keep-startup-videos` to leave it alone.
+- Drops take `drop_velocities` and `drop_angles` (`[[x, y, z]]`, one per drop).
+  `expect` also takes `drop_x`, `drop_y` and `drop_settle`. `drop_settle` is how far
+  the prop moved in the last 2 s of its `drop_samples`, because R1Delta's
+  `GetVelocity` only echoes the velocity a prop was given. The report records
+  `load_seconds` (from the `map` command to in game) and `attempts`.
+- "R1Delta exited with code 0 before its control server started": the game quit
+  about 12 s after launch, before any map. On 3 December 2026 this happened on
+  every launch, even for a retail map. It still happened with the startup videos
+  restored, with `-multiple` and `-usemcp` dropped, and with the user's addons
+  turned off. The same build worked on 30 November. Start R1Delta from its own
+  launcher to see whether it reaches the menu before you change a map.
+
 ## How it works
 
 - **Control.** R1Delta ships a JSON-RPC (MCP) server, registered with `-usemcp`

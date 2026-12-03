@@ -14,6 +14,10 @@ import socket
 import struct
 import subprocess
 import time
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'harnesses' / 'adapters'))
+from harness_common import skip_startup_videos  # noqa: E402
 
 
 def varint(n):
@@ -526,6 +530,9 @@ def main():
     if not (Path(a.game)/'build.txt').read_text().startswith('R5R-'):
         p.error('expected an explicitly installed R5R runtime')
     runtime=prepare(a.game,a.runtime)
+    # media/ is a junction to the install: this empties the installed list too (original kept
+    # as startupvids.txt.ares-original; restore with harnesses/adapters/harness_common.py).
+    skip_startup_videos(runtime/'media')
     write_probe(runtime,package['models'],package.get('collision_controls',[]))
     for suffix in ('.rpak','.starpak'):
         source=pak.with_suffix(suffix); dest=runtime/'paks'/'Win64'/source.name

@@ -48,6 +48,7 @@ from trigger_checks import validate_triggers, trigger_errors, trigger_script
 from tf1_sidecars import require_entity_sidecars  # noqa: E402
 from tf1_ain import navigation_graph
 from navigation_checks import validate_navigation, navigation_script, navigation_errors
+from harness_common import skip_startup_videos, write_failure_report
 
 ADDON_PREFIX = 'ARES.TF1Harness.'
 OWNER = '.ares-harness-owner.json'
@@ -105,6 +106,10 @@ def validate_checks(checks):
         raise ValueError('hull mins must not exceed maxs')
     for key, rows in (('trace_masks', 'traces'), ('hull_masks', 'hulls')):
         result[key] = validate_masks(checks.get(key, []), len(result[rows]), key)
+    for key in ('drop_velocities', 'drop_angles'):
+        result[key] = finite_rows(checks.get(key, []), 3, key)
+        if result[key] and len(result[key]) != len(result['drops']):
+            raise ValueError(f'{key} must match drops')
     models = checks.get('drop_models', [])
     if (not isinstance(models, list) or (models and len(models) != len(result['drops'])) or
             any(not isinstance(m, str) or not MODEL_NAME.fullmatch(m) or '..' in m.split('/') for m in models)):
@@ -519,7 +524,9 @@ def run_checks(control, checks, pid, output, events, screenshots, game=None, cap
         # Each body's final observation precedes its destruction and next spawn.
         for index, drop in enumerate(checks['drops']):
             isolated = dict(checks, traces=[], hulls=[], views=[], drops=[drop], drop_sequential=False,
-                            drop_models=[checks['drop_models'][index]] if checks['drop_models'] else [])
+                            drop_models=[checks['drop_models'][index]] if checks['drop_models'] else [],
+                            **{key: [checks[key][index]] if checks.get(key) else []
+                               for key in ('drop_velocities', 'drop_angles')})
             single_events = []
             run_checks(control, isolated, pid, output, single_events, screenshots, game, capture_methods)
             events.extend(re.sub(r'^(SPAWNED|SAMPLE|DROP) 0\b', lambda m: f'{m[1]} {index}', line)
@@ -536,9 +543,12 @@ def run_checks(control, checks, pid, output, events, screenshots, game=None, cap
                  f'::ARES_DropToken <- "{token}"', '::ARES_Drops <- []']
         for model in sorted(set(models)):
             spawn.append(f'PrecacheModel( "{model}" )')
-        for d, model in zip(drops, models):
+        for i, (d, model) in enumerate(zip(drops, models)):
+            angles = f'p.SetAngles( {vec(checks["drop_angles"][i])} ); ' if checks.get('drop_angles') else ''
+            # Velocity is set after the spawn, once the VPhysics object exists.
+            velocity = f'p.SetVelocity( {vec(checks["drop_velocities"][i])} ); ' if checks.get('drop_velocities') else ''
             spawn.append(f'{{ local p = CreateEntity( "prop_physics" ); p.kv.model = "{model}"; p.kv.minhealthdmg = 9999; '
-                         f'p.SetOrigin( {vec(d)} ); DispatchSpawn( p, false ); ::ARES_Drops.append( p ) }}')
+                         f'p.SetOrigin( {vec(d)} ); {angles}DispatchSpawn( p, false ); {velocity}::ARES_Drops.append( p ) }}')
         spawn.append('}')
         spawn.append('foreach ( i, p in ::ARES_Drops ) printl( "[ARES] SPAWNED " + i + " valid=" + IsValid( p ) )')
         spawned = control.squirrel('\n'.join(spawn))
@@ -683,6 +693,7 @@ def attempt(session, checks, output, timeout):
         if checks.get('mode_check') is not None:
             control.console('mp_gamemode ' + checks['mode_check']['mode'])
         control.console('map ' + session['map'])
+        requested = time.monotonic()
         while True:
             if process.poll() is not None:
                 raise RuntimeError(f'R1Delta exited with code {process.returncode} while loading the map')
@@ -692,7 +703,9 @@ def attempt(session, checks, output, timeout):
             if state.get('in_game') and state.get('current_map', '').lower() in (session['map'].lower(),
                                                                               session['map'].lower() + '.bsp'):
                 break
-            time.sleep(2)
+            time.sleep(0.25)
+        # From the map command to in game, at the 0.25 s poll granularity.
+        report['load_seconds'] = round(time.monotonic() - requested, 2)
         while True:  # the local player spawns after the map loads
             try:
                 if control.squirrel('printl( "[ARES] PLAYERS " + GetPlayerArray().len() )') != ['PLAYERS 0']:
@@ -759,23 +772,36 @@ def main(argv=None):
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--timeout', type=int, default=300, help='Seconds to start, load and spawn')
     p.add_argument('--attempts', type=int, default=3)
+    p.add_argument('--keep-startup-videos', action='store_true',
+                   help='leave r1/media/startupvids.txt alone (by default it is emptied; the original is kept '
+                        'as startupvids.txt.ares-original, restore with harness_common.py restore-videos)')
     args = p.parse_args(argv)
     if not 30 <= args.timeout <= 3600 or args.attempts < 1:
         p.error('--timeout must be 30..3600 and --attempts at least 1')
-    checks = validate_checks(json.loads(args.checks.read_text()) if args.checks else {})
-    args.output.mkdir(parents=True, exist_ok=True)
-    precache = (checks['drop_models'] if checks['drops'] else []) + ([BALLS_MODEL] if checks['cubemap_balls'] else [])
-    session = prepare(find_app(args.r1delta), find_game(args.game), args.maps, args.map,
-                      precache if (checks['drops'] or checks['cubemap_balls']) else None, model_source=args.model_files,
-                      material_source=args.material_files)
+    try:
+        checks = validate_checks(json.loads(args.checks.read_text(encoding='utf-8-sig')) if args.checks else {})
+        args.output.mkdir(parents=True, exist_ok=True)
+        precache = (checks['drop_models'] if checks['drops'] else []) + ([BALLS_MODEL] if checks['cubemap_balls'] else [])
+        session = prepare(find_app(args.r1delta), find_game(args.game), args.maps, args.map,
+                          precache if (checks['drops'] or checks['cubemap_balls']) else None,
+                          model_source=args.model_files, material_source=args.material_files)
+    except Exception as error:  # report.json in the usual place, whatever failed
+        write_failure_report(args.output, args.map, error)
+        return 1
+    # -novid does not stop R1Delta's intro videos; an empty list does.
+    videos = None if args.keep_startup_videos else skip_startup_videos(Path(session['r1']) / 'media')
     try:
         for number in range(1, args.attempts + 1):
             report = attempt(session, checks, args.output, args.timeout)
+            report['attempts'] = number
             if report['loaded'] or number == args.attempts:
                 break
             print(f'attempt {number}: {report["errors"]}, retrying', flush=True)
+    except Exception as error:
+        report = write_failure_report(args.output, args.map, error)
     finally:
         cleanup(session)
+    report['startup_videos'] = videos
     (args.output / 'report.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
     return 0 if report['finished'] and not report['errors'] else 1

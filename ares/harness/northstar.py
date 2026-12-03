@@ -19,6 +19,10 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'harnesses' / 'adapters'))
+from harness_common import skip_startup_videos  # noqa: E402
 
 SERVER_SCRIPT = r'''
 global function R2C_ModelTest_Init
@@ -316,6 +320,8 @@ def main():
     logs_before = set(glob.glob(os.path.join(logs_dir, "*.txt")))
     # Launch flags follow the apex-to-titanfall-2 map harness: a LAN listen server that
     # never reports to the Northstar master server.
+    # -novid alone does not skip every intro; an empty list does (original kept beside it).
+    skip_startup_videos(Path(a.game) / "r2" / "media")
     args = [os.path.join(a.game, "NorthstarLauncher.exe"), "-profile=" + a.profile, "-multiple", "-novid", "-nosound",
             "-windowed", "-w", "1280", "-h", "720", "+ip", "127.0.0.1", "+hostport", "37042", "+sv_lan", "1",
             "+ns_report_server_to_masterserver", "0", "+ns_report_sp_server_to_masterserver", "0", "+sv_cheats", "1", "+ns_auth_allow_insecure", "1",

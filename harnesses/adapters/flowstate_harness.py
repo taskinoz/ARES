@@ -49,6 +49,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from screenshots import collect_engine_screenshot, review_frames  # noqa: E402
+from harness_common import skip_startup_videos, split_console_commands, write_failure_report  # noqa: E402
 
 MARKER = '.ares-flowstate-runtime'
 MOD_ID = 'ARES.Harness'
@@ -198,11 +199,14 @@ class NetConsole:
                 break
             text = reply.get(4, b'').decode('utf-8', 'replace')
             seen.append(text)
+            self.recent = (self.recent + text)[-4000:]
             if needle in text:
                 self.sock.settimeout(5.0)
                 return ''.join(seen)
         self.sock.settimeout(5.0)
         return None
+
+    recent = ''  # the last console text received, for error reports
 
     def _fill(self):
         chunk = self.sock.recv(65536)
@@ -437,12 +441,14 @@ def stop(process):
 
 def run(args, checks):
     runtime = prepare_runtime(args.game, args.runtime)
+    # The runtime is the harness's own copy: its video list is replaced, the install's stays.
+    videos = None if args.keep_startup_videos else skip_startup_videos(runtime / 'media')
     token = 'ares_' + secrets.token_hex(16)
     views = validate_views(checks.get('views'))
     write_mod(runtime, views, token, checks.get('hide_hud', True), checks.get('relative_to_spawn', False),
               checks.get('cubemap_balls', False))
     report = {'map': args.map, 'playlist': args.playlist, 'runtime': str(runtime), 'events': [], 'errors': [],
-              'screenshots': [], 'server_commands': []}
+              'screenshots': [], 'server_commands': [], 'startup_videos': videos}
     if args.prepare_only:
         report['prepared_only'] = True
         return report
@@ -452,7 +458,7 @@ def run(args, checks):
     dedi_cmd = [str(runtime / 'r5apex_ds.exe'), '-dedicated', '-port', str(game_port), '-offline', '-nodiscord',
                 '+sv_onlineAuthEnable', '0', '+sv_cheats', '1', '+sv_rcon_sendlogs', '1', '+launchplaylist', args.playlist, '+map', args.map]
     client_cmd = [str(runtime / 'r5apex_dx12.exe'), '-offline', '-offlinename', 'ares', '+cl_onlineAuthEnable', '0',
-                  '-dev', '-nodiscord', '-allowmultiple', '-windowed', '-width', '1280', '-height', '720',
+                  '-dev', '-nodiscord', '-novid', '-allowmultiple', '-windowed', '-width', '1280', '-height', '720',
                   '+connect', f'127.0.0.1:{game_port}']
     started = time.time_ns()
     dedi = client = console = profile_backup = None
@@ -478,11 +484,16 @@ def run(args, checks):
             console.command('script printt( "ARES_FS SERVER map=" + GetMapName() )')
             server_log = console.wait_for('ARES_FS SERVER map=', 3.0)
         if server_log is None:
-            raise RuntimeError('the server never loaded the map (no script VM answer over RCON)')
+            tail = [line.strip() for line in console.recent.splitlines() if line.strip()][-15:]
+            report['server_console_tail'] = tail
+            raise RuntimeError('the server never loaded the map (no script VM answer over RCON)' +
+                               (f'; server exited with code {dedi.returncode}' if dedi.poll() is not None else '') +
+                               ('; see server_console_tail' if tail else ''))
         report['events'].append(re.search(r'ARES_FS (SERVER map=\S+)', server_log).group(1))
         for line in checks.get('server_commands', []):
-            console.command(line)
-            report['server_commands'].append(line)
+            for command in split_console_commands(line):  # one command per netconsole request
+                console.command(command)
+                report['server_commands'].append(command)
         profile_backup = backup_profile()
         client = subprocess.Popen(client_cmd, cwd=runtime, env={k: v for k, v in env.items() if k != 'R5F_LOCAL_RCON_PORT'})
         args.output.mkdir(parents=True, exist_ok=True)
@@ -550,16 +561,21 @@ def main(argv=None):
     p.add_argument('--timeout', type=int, default=600)
     p.add_argument('--prepare-only', action='store_true', help='build the runtime and mod, launch nothing')
     p.add_argument('--keep-open', action='store_true', help='leave the game running for manual inspection')
+    p.add_argument('--keep-startup-videos', action='store_true',
+                   help="keep the runtime's startup videos (by default its media/startupvids.txt is emptied)")
     args = p.parse_args(argv)
     if not TOKEN.fullmatch(args.map) or not TOKEN.fullmatch(args.playlist):
         p.error('map and playlist must be plain identifiers')
-    checks = json.loads(args.checks.read_text(encoding='utf-8'))
-    if type(checks.get('cubemap_balls', False)) is not bool:
-        p.error('cubemap_balls must be true or false')
-    for line in checks.get('server_commands', []):
-        if not isinstance(line, str) or not line or '\n' in line or ';' in line:
-            p.error(f'invalid server command {line!r}')
-    report = run(args, checks)
+    try:
+        checks = json.loads(args.checks.read_text(encoding='utf-8-sig'))
+        if type(checks.get('cubemap_balls', False)) is not bool:
+            raise ValueError('cubemap_balls must be true or false')
+        for line in checks.get('server_commands', []):
+            split_console_commands(line)  # rejects non-strings, newlines and empty commands
+        report = run(args, checks)
+    except Exception as error:  # report.json in the usual place, whatever failed
+        write_failure_report(args.output, args.map, error, playlist=args.playlist)
+        return 1
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / 'report.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2))

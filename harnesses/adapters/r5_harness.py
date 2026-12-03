@@ -19,7 +19,11 @@ import struct
 import subprocess
 import threading
 import time
+import sys
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness_common import skip_startup_videos, split_console_commands  # noqa: E402
 
 MAX_FRAME = 1024 * 1024
 
@@ -244,6 +248,9 @@ class Harness:
                 '-playlistfile', self.playlist_name, '+exec', cfg_name]
         if mode == 'client':
             args += ['-windowed', '-noborder', '-w', '1280', '-h', '720']
+            # -novid does not stop the R5 client's intro videos; an empty list does.
+            # The original stays beside it as startupvids.txt.ares-original.
+            self.startup_videos = skip_startup_videos(self.game / 'media')
         self.log_dirs_before = {p.name for p in (self.game / 'platform/logs').glob('*') if p.is_dir()}
         self.engine_log_dir = None
         # Keep all engine output local; expose only filtered netconsole events.
@@ -277,7 +284,9 @@ class Harness:
             raise ConnectionError('Boot the harness first')
         marker = 'ARES_HARNESS_BARRIER_' + uuid.uuid4().hex
         start = getattr(self, 'sequence', 0)
-        self.console.command(text)
+        # "a; b" is two commands to the engine; the netconsole takes one per request.
+        for line in split_console_commands(text):
+            self.console.command(line)
         self.console.command('script print("' + marker + '")')
         deadline = time.monotonic() + min(max(float(timeout), .1), 30)
         with self.condition:

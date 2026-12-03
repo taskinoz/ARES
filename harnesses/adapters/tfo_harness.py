@@ -58,6 +58,7 @@ from mode_checks import validate_mode, mode_errors, mode_script
 from titan_checks import validate_titans, titan_errors, titan_script
 from spawn_checks import validate_spawn, spawn_script, spawn_errors
 from trigger_checks import validate_triggers, trigger_errors, trigger_script
+from harness_common import write_failure_report
 
 MOD = 'ARES.TF1Harness'
 
@@ -93,12 +94,40 @@ def game_crashed(text, exit_code):
     return 'A CRASH HAS BEEN CAPTURED' in text or exit_code not in (None, 0)
 
 
+EXPECT_KINDS = (('trace_z', 'TRACE'), ('hull_z', 'HULL'), ('drop_z', 'DROP'),
+                ('drop_speed', 'DROP_SPEED'), ('drop_bounds_bottom', 'DROP_BOUNDS_BOTTOM'),
+                ('drop_x', 'DROP_X'), ('drop_y', 'DROP_Y'), ('drop_settle', 'DROP_SETTLE'))
+SETTLE_SECONDS = 2.0
+
+
+def settle_movement(events, index):
+    """How far drop ``index`` moved over the last SETTLE_SECONDS of its SAMPLE
+    events and its final DROP event. R1Delta's GetVelocity only echoes the
+    velocity a prop was given, so settling is measured from positions."""
+    samples = []
+    for event in events:
+        match = re.match(rf'SAMPLE {index} t=(\S+) ', event)
+        if match:
+            try:
+                samples.append((float(match[1]), parse_vector(event, 'origin')))
+            except ValueError:
+                pass
+    finals = [row['origin'] for row in observations({'events': events}) if row['index'] == index and 'origin' in row]
+    if not finals or not samples:
+        return None
+    last = samples[-1][0]
+    if last < SETTLE_SECONDS:
+        return None
+    window = [origin for t, origin in samples if t >= last - SETTLE_SECONDS] + [finals[-1]]
+    return max(math.dist(window[0], origin) for origin in window)
+
+
 def height_expectations(expect):
-    if not isinstance(expect, dict) or set(expect) - {'trace_z', 'hull_z', 'drop_z', 'drop_speed', 'drop_bounds_bottom'}:
-        raise ValueError('unsupported expectation; use trace_z, hull_z, drop_z, drop_speed or drop_bounds_bottom')
+    keys = {key for key, _ in EXPECT_KINDS}
+    if not isinstance(expect, dict) or set(expect) - keys:
+        raise ValueError('unsupported expectation; use ' + ', '.join(sorted(keys)))
     result = []
-    for key, kind in (('trace_z', 'TRACE'), ('hull_z', 'HULL'), ('drop_z', 'DROP'),
-                      ('drop_speed', 'DROP_SPEED'), ('drop_bounds_bottom', 'DROP_BOUNDS_BOTTOM')):
+    for key, kind in EXPECT_KINDS:
         rows = expect.get(key, [])
         if not isinstance(rows, list):
             raise ValueError(f'{key} must be a list')
@@ -119,6 +148,20 @@ def expectation_errors(events, expect):
             values = [row[field] for row in rows if field in row]
             if not rows or len(values) != len(rows) or any(not low <= value <= high for value in values):
                 errors.append(f'{kind} {index}: expected [{low}, {high}], observed {values or "missing diagnostics"}')
+            continue
+        if kind in ('DROP_X', 'DROP_Y'):
+            axis = 0 if kind == 'DROP_X' else 1
+            rows = [row for row in observations({'events': events}) if row['index'] == index]
+            values = [row['origin'][axis] for row in rows if 'origin' in row]
+            if not rows or len(values) != len(rows) or any(not low <= value <= high for value in values):
+                errors.append(f'DROP {index}: expected {"XY"[axis]} in [{low}, {high}], '
+                              f'observed {values or "no final origin"}')
+            continue
+        if kind == 'DROP_SETTLE':
+            moved = settle_movement(events, index)
+            if moved is None or not low <= moved <= high:
+                errors.append(f'DROP {index}: expected settling movement in [{low}, {high}] over the last '
+                              f'{SETTLE_SECONDS:g} s, observed {moved if moved is not None else "too few samples (drop_samples)"}')
             continue
         pattern = rf'^{kind} {index} fraction=\S+ end=(\S+)' if kind in ('TRACE', 'HULL') else rf'^DROP {index} z=(\S+)'
         matches = [match.group(1) for event in events if (match := re.search(pattern, event))]
@@ -599,7 +642,15 @@ def main():
         p.error('--attempts and --timeout must be positive')
     if not re.fullmatch(r'[A-Za-z0-9_]+', args.map):
         raise SystemExit('invalid map name')
-    checks = json.loads(args.checks.read_text()) if args.checks else {}
+    try:
+        return run(args)
+    except Exception as error:  # report.json in the usual place, whatever failed
+        write_failure_report(args.output, args.map, error)
+        return 1
+
+
+def run(args):
+    checks = json.loads(args.checks.read_text(encoding='utf-8-sig')) if args.checks else {}
     validate_mode(checks.get('mode_check'))
     validate_compat(checks)
     validate_capture(checks.get('cp_capture'), (checks.get('mode_check') or {}).get('mode'))

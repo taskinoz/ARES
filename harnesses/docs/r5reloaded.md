@@ -86,6 +86,10 @@ temporary copies are removed on stop.
   chunk. Loose BSP files weren't enough to load a map.
 - Events exclude password, token and network-key lines. Raw engine output stays
   in the state directory.
+- A `command` with `;` outside quotes is sent as separate netconsole requests,
+  because the console takes one command per request.
+- In client mode, `media/startupvids.txt` is emptied before launch, keeping
+  `startupvids.txt.ares-original`.
 
 Verified 28 October 2026: dedicated Coliseum boot and reload each created a
 fresh server VM, and eight collision probes matched source fractions within

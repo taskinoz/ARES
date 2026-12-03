@@ -89,6 +89,24 @@ Rules for agents:
 - A harness run is **runtime** verification only for what it checked. Traces
   passing doesn't prove lighting, materials or client rendering.
 
+Shared behaviour ([`adapters/harness_common.py`](adapters/harness_common.py)):
+
+- **Startup videos are skipped.** `-novid` doesn't stop every intro (R1Delta and
+  the Apex clients ignore it), so the R1Delta, Northstar, R5Reloaded and Flowstate
+  adapters empty `<media>/startupvids.txt` before launching. The original stays
+  beside it as `startupvids.txt.ares-original`. Flowstate edits only its own
+  runtime copy. The others change the install, and the file stays empty after
+  the run. Pass `--keep-startup-videos` to leave it alone, and run
+  `python harnesses/adapters/harness_common.py restore-videos <media folder>` to
+  put it back. Measured 3 December 2026: Northstar went from launch to the main
+  menu in 11-12 s.
+- **Console lines are split like the engine splits them.** The Flowstate and R5
+  netconsoles take one command per request, so `a; b` (outside quotes) is sent as
+  two commands rather than rejected.
+- **A report is always written.** If a run fails before it starts (bad checks, a
+  missing install, a staging error), `report.json` still lands in `--output`
+  with `loaded: false` and the error, instead of the file being missing.
+
 ## Tests
 
 The adapter unit tests need no game install:

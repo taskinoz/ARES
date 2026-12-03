@@ -63,6 +63,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tfo_harness import capture_window, expectation_errors, height_expectations  # noqa: E402
 from screenshots import engine_name, review_frames, wait_engine_screenshot  # noqa: E402
+from harness_common import skip_startup_videos  # noqa: E402
+
+# Printed when the EA app is not signed in; the client then drops after the map loads.
+ORIGIN_LOST = 'Lost connection to Origin'
 
 HARNESS_MOD = 'ARES.MapHarness'
 HARNESS_SOURCE = Path(__file__).resolve().parent / 'northstar' / HARNESS_MOD
@@ -264,8 +268,11 @@ class Session:
     """
 
     def __init__(self, game, output, profile='R2AresHarness', mods=(), maps=None, map_name=None,
-                 enable_installed=(), width=1280, height=720, extra_args=(), startup_timeout=240, hostport=37040):
+                 enable_installed=(), width=1280, height=720, extra_args=(), startup_timeout=240, hostport=37040,
+                 skip_videos=True):
         self.game = Path(game).resolve()
+        self.skip_videos = skip_videos
+        self.startup_videos = None
         self.output = Path(output).resolve()
         if (not PROFILE_NAME.fullmatch(profile) or profile.endswith('.') or
                 Path(profile).is_reserved() or profile.lower() == 'r2northstar'):
@@ -409,6 +416,9 @@ class Session:
                    '+ip', '127.0.0.1', '+hostport', str(self.hostport), '+sv_lan', '1', '+developer', '1',
                    '+ares_harness_enabled', '1', '+ares_harness_port', str(self.controller.port),
                    '+ares_harness_token', self.controller.token, *self.extra_args]
+        if self.skip_videos:
+            # Empties r2/media/startupvids.txt; the original stays as startupvids.txt.ares-original.
+            self.startup_videos = skip_startup_videos(self.game / 'r2' / 'media')
         self.process = subprocess.Popen(command, cwd=self.game)
         self.wait_state('ui', lambda s: s.get('ready') is True, self.startup_timeout, 'main menu')
 
@@ -445,9 +455,12 @@ class Session:
                 raise RuntimeError(f'game exited before {what}')
             if predicate(self.controller.state(context)):
                 return self.controller.state(context)
-            errors = self.script_errors()
+            text = self.log_text()
+            errors = self.script_errors(text)
             if errors:
                 raise RuntimeError('script error before ' + what + ': ' + errors[0])
+            if ORIGIN_LOST in text:  # the client has left the map; waiting longer only burns the timeout
+                raise RuntimeError(f'"{ORIGIN_LOST}" before {what}')
             time.sleep(0.5)
         raise TimeoutError(f'{what} not reached within {timeout}s')
 
@@ -656,18 +669,31 @@ def main(argv=None):
     p.add_argument('--timeout', type=int, default=300, help='Seconds for the map to load')
     p.add_argument('--hostport', type=int, default=37040,
                    help='Listen-server port; keep it off any dedicated server port (37015)')
+    p.add_argument('--keep-startup-videos', action='store_true',
+                   help='leave r2/media/startupvids.txt alone (by default it is emptied; the original is kept '
+                        'as startupvids.txt.ares-original, restore with harness_common.py restore-videos)')
     args = p.parse_args(argv)
     if args.game is None:
         p.error('--game is required (or set ARES_R2_GAME)')
     if not MAP_NAME.fullmatch(args.map) or not MODE_NAME.fullmatch(args.mode):
         p.error('invalid map or mode name')
-    checks = validate_checks(read_json(args.checks) if args.checks else {})
-    args.output.mkdir(parents=True, exist_ok=True)
     started = time.time()
     report = {'map': args.map, 'mode': args.mode, 'loaded': False, 'finished': False, 'events': [],
               'checks': [], 'screenshots': [], 'errors': [], 'script_errors': [], 'crash_dumps': []}
-    session = Session(args.game, args.output, profile=args.profile, mods=args.mod, maps=args.maps,
-                      map_name=args.map, enable_installed=args.enable, hostport=args.hostport)
+    try:
+        checks = validate_checks(read_json(args.checks) if args.checks else {})
+        args.output.mkdir(parents=True, exist_ok=True)
+        session = Session(args.game, args.output, profile=args.profile, mods=args.mod, maps=args.maps,
+                          map_name=args.map, enable_installed=args.enable, hostport=args.hostport,
+                          skip_videos=not args.keep_startup_videos)
+    except Exception as error:  # report.json and result.json in the usual place, whatever failed
+        report['errors'].append(f'harness: {type(error).__name__}: {error}')
+        args.output.mkdir(parents=True, exist_ok=True)
+        (args.output / 'report.json').write_text(json.dumps(report, indent=2))
+        result = build_result(report, started, args.mode)
+        (args.output / 'result.json').write_text(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2))
+        return 1
     text = ''
     try:
         with session:
@@ -682,6 +708,10 @@ def main(argv=None):
     report['errors'].extend(f'CRASH: Northstar wrote {name}' for name in report['crash_dumps'])
     report['errors'].extend(e for e in report['script_errors'] if not any(e in seen for seen in report['errors']))
     report['errors'].extend(expectation_errors(report['events'], checks.get('expect', {})))
+    if ORIGIN_LOST in text:
+        report['errors'].append(f'Northstar: "{ORIGIN_LOST}". Sign in to the EA app (Origin) and run again; '
+                                'Northstar drops the client without it')
+    report['startup_videos'] = session.startup_videos
     (args.output / 'report.json').write_text(json.dumps(report, indent=2))
     result = build_result(report, started, args.mode)
     (args.output / 'result.json').write_text(json.dumps(result, indent=2))

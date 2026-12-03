@@ -143,6 +143,12 @@ phase. Never instrument the released mod folder itself.
   `getrandom(): Array is empty`, while its full mod passed.
 - **Local loads.** The UI disconnects before every `load`. Replacing a connected
   local server directly can crash the client.
+- **EA sign-in.** Without a signed-in EA app, the map loads and the client then
+  shows "Lost connection to Origin" and leaves it. The harness stops as soon as
+  that line is in the log and reports it, rather than waiting for `--timeout`.
+  Sign in to the EA app and run again.
+- **Startup videos.** `r2/media/startupvids.txt` is emptied before launch (see
+  [the README](../README.md)); `--keep-startup-videos` leaves it alone.
 
 ## Verification record
 

@@ -1,3 +1,4 @@
+import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -139,8 +140,9 @@ class TfoHarnessTests(unittest.TestCase):
             arguments = ['tfo_harness','--game',str(game),'--maps',str(maps),
                          '--map','mp_test','--output',str(root/'output')]
             with patch('sys.argv',arguments), patch('tfo_harness.subprocess.Popen',side_effect=OSError('test launch failure')):
-                with self.assertRaisesRegex(OSError,'test launch failure'):
-                    main()
+                self.assertEqual(main(),1)
+            report = json.loads((root/'output'/'report.json').read_text(encoding='utf-8'))
+            self.assertIn('OSError: test launch failure',report['errors'][0])
             self.assertEqual(enabled.read_bytes(),original)
             self.assertFalse((game/'Mods'/MOD).exists())
 
