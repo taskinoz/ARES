@@ -207,6 +207,18 @@ class TfoHarnessTests(unittest.TestCase):
                     write_mod(root/'game', root/'maps', {'hulls': hulls})
                 self.assertFalse((root/'game').exists())
 
+    def test_named_screenshot_command_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for command in ('screenshot ares_x', 'jpeg view 95', 'quit'):
+                with self.assertRaises(ValueError):
+                    write_mod(root/'game', root/'maps', {'engine_screenshot_command': command})
+            self.assertFalse((root/'game').exists())
+
+    def test_script_requests_the_bare_screenshot_command(self):
+        self.assertEqual(SCRIPT.count('ClientCommand( player, "%ENGINE_SCREENSHOT_COMMAND%" )'), 2)
+        self.assertNotIn('"screenshot %CAPTURE_TOKEN%', SCRIPT)
+
     def test_crash_after_done_still_closes_handler(self):
         self.assertTrue(game_crashed('[ARES] DONE', 1))
         self.assertTrue(game_crashed('A CRASH HAS BEEN CAPTURED', None))

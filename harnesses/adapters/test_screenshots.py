@@ -54,6 +54,27 @@ class ScreenshotTests(unittest.TestCase):
         with Image.open(self.root / 'out' / 'v.png') as image:
             self.assertEqual((image.format, image.size), ('PNG', (16, 9)))
 
+    def test_fresh_numbered_files_come_oldest_first_and_skip_known_or_old(self):
+        folder = self.root / 'Screenshots'
+        self.assertEqual(shots.fresh_numbered(folder, set(), 0), [])
+        folder.mkdir()
+        start = time.time_ns()
+        for name, stamp in (('mp_box0000.jpg', start - 10**10), ('mp_box0001.tga', start + 2 * 10**7),
+                            ('mp_box0002.tga', start + 10**7), ('mp_box0003.jpg', start + 3 * 10**7), ('notes.txt', start + 4 * 10**7)):
+            (folder / name).write_bytes(b'x')
+            os.utime(folder / name, ns=(stamp, stamp))
+        found = shots.fresh_numbered(folder, {'mp_box0003.jpg'}, start)
+        self.assertEqual([p.name for p in found], ['mp_box0002.tga', 'mp_box0001.tga'])
+
+    def test_convert_frame_waits_for_a_complete_file(self):
+        source = self.root / 'mp_box0000.tga'
+        source.write_bytes(b'partial')
+        self.assertFalse(shots.convert_frame(source, self.root / 'v.png'))
+        Image.new('RGB', (12, 6), (5, 50, 150)).save(source)
+        self.assertTrue(shots.convert_frame(source, self.root / 'out' / 'v.png'))
+        with Image.open(self.root / 'out' / 'v.png') as image:
+            self.assertEqual((image.format, image.size), ('PNG', (12, 6)))
+
     def test_stale_screenshot_is_ignored(self):
         folder = self.root / 'screenshots'
         folder.mkdir()

@@ -1,8 +1,11 @@
 """Shared screenshot collection and frame review for the PC game harnesses.
 
-Engine screenshots (the console ``screenshot <name>`` command) are preferred:
-they read the rendered frame, need no focus change and can't capture other
-windows. Desktop window grabs remain a labelled fallback. Every collected
+Engine screenshots are preferred: they read the rendered frame, need no
+focus change and can't capture other windows. Northstar takes
+``screenshot <name>``; Titanfall 1 engines (TFO, R1Delta) crash on a named
+screenshot, so they use the bare, numbered command and the harness pairs new
+files with views in order (``fresh_numbered``). Window captures remain a
+labelled fallback. Every collected
 frame is then reviewed: blank or black frames fail, and views that are nearly
 identical to an earlier view are reported as warnings (the camera may not
 have moved). Pillow is imported lazily; without it frames are not reviewed.
@@ -21,6 +24,41 @@ BLANK_STDDEV = 2.0     # 8-bit luminance; real scenes are far above this
 BLACK_MEAN = 3.0
 DUPLICATE_BITS = 8     # of 64 dHash bits; live scenes (foliage, effects) differ by a few
 VIEW_INDEX = re.compile(r'view_?(\d+)\.png$')
+
+
+NUMBERED_EXTENSIONS = ('.tga', '.jpg')
+
+
+def fresh_numbered(folder, known, since_ns):
+    """Numbered engine screenshots in FOLDER written at or after SINCE_NS whose
+    names are not in KNOWN, oldest first. The engine numbers files upwards,
+    so this is the order they were requested in."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return []
+    rows = []
+    for source in folder.iterdir():
+        if source.name in known or source.suffix.lower() not in NUMBERED_EXTENSIONS:
+            continue
+        if source.is_symlink() or not source.is_file():
+            continue
+        stamp = source.stat().st_mtime_ns
+        if stamp >= since_ns:
+            rows.append((stamp, source.name, source))
+    return [source for _, _, source in sorted(rows)]
+
+
+def convert_frame(source, path):
+    """Save SOURCE as PNG at PATH; False while the engine is still writing it."""
+    from PIL import Image
+    try:
+        with Image.open(source) as frame:
+            frame.load()
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            frame.convert('RGB').save(path, format='PNG')
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def engine_name(index, token=None):

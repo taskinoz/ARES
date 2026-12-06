@@ -95,9 +95,14 @@ information is diagnostic and does not add a motion acceptance gate.
   On a captured crash the harness closes only this launch's
   `crashpad_handler.exe` and `messagebox-win.exe`.
 - **`-dev` crashes** at startup in the NVIDIA driver, so it isn't used.
-- **Screenshots.** The engine's `screenshot` writes nothing and `PrintWindow`
-  returns black, so the screen is read. Keep the window visible, and answer any
-  Windows Firewall prompt for `TFO.exe` first.
+- **Screenshots.** `screenshot <name>` crashes TFO (as it does R1Delta), but
+  the bare `screenshot` and `jpeg` work: they write the next numbered
+  `<map>NNNN.tga` / `.jpg` to `Documents/TitanfallOnline/Screenshots`. The
+  harness takes only files that appear during its launch, in order, and removes
+  them. `PrintWindow` with `PW_RENDERFULLCONTENT` is the first fallback (it
+  works while the game is covered); a screen grab is the last, and is refused
+  when another window covers the game. Answer any Windows Firewall prompt for
+  `TFO.exe` first.
 
 ## Startup blockers
 
@@ -208,12 +213,11 @@ known engine constants, never interpolated as arbitrary script expressions.
 These traces do not replace actual fired-projectile or titan gameplay tests.
 
 
-`engine_screenshots: true` experimentally requests the game's `screenshot`
-command, collecting a fresh uniquely named image and converting it to PNG.
-Reports record `capture_methods` as `engine` or `window-fallback`. The option
-is off by default: TFORevive.Core 135 crashed during both JPEG and screenshot
-capture commands in native tests. R1Delta 3.0.5 passed three engine captures and prefers that path by default. Window
-fallbacks can include desktop popups; inspect them before claiming visual parity.
+`engine_screenshots` (default true) requests the game's bare `screenshot`
+command for each view; `engine_screenshot_command: "jpeg"` asks for a JPEG
+instead. The named form is refused because it crashes the game: that was the
+crash seen in earlier native tests. Reports record `capture_methods` per view
+as `engine`, `printwindow` or `window-fallback`.
 
 ### Freecam views
 

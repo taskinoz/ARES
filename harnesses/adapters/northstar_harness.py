@@ -27,7 +27,7 @@ checks.json (every key optional):
    "mode_check": true,                 counts spawn, objective and hazard entities
    "views": [[x, y, z, pitch, yaw]],   client camera captures, or with
    "thirdperson": false,               true: views are the player's feet position
-   "engine_screenshots": true,         false: desktop window grabs only
+   "engine_screenshots": true,         false: window captures only
    "hide_hud": true,                   cl_drawhud 0 while capturing views
    "cubemap_weapon": false,            true: hold weapon_cubemap (chrome spheres) and
                                        capture views in first person; views are
@@ -488,7 +488,7 @@ class Session:
         return generation
 
     def capture(self, path, engine=True):
-        """Save a view to path. Returns 'engine', 'window-fallback' or None.
+        """Save a view to path. Returns 'engine', 'printwindow', 'window-fallback' or None.
 
         The engine screenshot (r2/screenshots/<unique name>.tga) reads the
         rendered frame without focusing the window; the desktop grab is used
@@ -501,7 +501,7 @@ class Session:
             self.run('ui', 'console', command='screenshot ' + name)
             if wait_engine_screenshot([self.game / 'r2' / 'screenshots'], name, path, requested):
                 return 'engine'
-        return 'window-fallback' if capture_window(self.process.pid, path) else None
+        return capture_window(self.process.pid, path, print_first=True)
 
     def close(self):
         if self.closed:

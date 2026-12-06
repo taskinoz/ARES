@@ -51,7 +51,7 @@ from tf1_ain import navigation_graph
 from navigation_checks import validate_navigation, navigation_script, navigation_errors
 
 from capture_checks import validate_capture, capture_errors, capture_script
-from screenshots import collect_engine_screenshot, review_frames
+from screenshots import collect_engine_screenshot, convert_frame, fresh_numbered, review_frames
 from sound_definitions import load_sound_sources
 from tfo_cp_dialogue import patch_dialogue, validate_compat
 from mode_checks import validate_mode, mode_errors, mode_script
@@ -423,7 +423,7 @@ function ARES_Run( player )
 			ClientCommand( player, "freecam_setang " + v[3] + " " + v[4] + " 0" )
 			wait 2.0
 			if ( %ENGINE_SCREENSHOTS% )
-				ClientCommand( player, "screenshot %CAPTURE_TOKEN%_" + i )
+				ClientCommand( player, "%ENGINE_SCREENSHOT_COMMAND%" )
 			ARES_Log( "VIEW " + i + " freecam=true pose=" + v[0] + "," + v[1] + "," + v[2] + "," + v[3] + "," + v[4] )
 			wait 2.0
 		}
@@ -445,7 +445,7 @@ function ARES_Run( player )
 			if ( !announced && Time() >= announceAt )
 			{
 				if ( %ENGINE_SCREENSHOTS% )
-					ClientCommand( player, "screenshot %CAPTURE_TOKEN%_" + i )
+					ClientCommand( player, "%ENGINE_SCREENSHOT_COMMAND%" )
 				ARES_Log( "VIEW " + i + " origin=" + player.GetOrigin() + " eye=" + player.EyePosition() + " alive=" + IsAlive( player ) )
 				announced = true
 			}
@@ -465,6 +465,17 @@ function ARES_OnSpawn( player )
 
 AddCallback_OnPlayerRespawned( ARES_OnSpawn )
 '''
+
+
+SCREENSHOT_COMMANDS = ('screenshot', 'jpeg')
+
+
+def tfo_screenshot_dir():
+    """Where TFO's bare screenshot/jpeg commands write: Documents/TitanfallOnline/Screenshots."""
+    buffer = ctypes.create_unicode_buffer(260)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buffer) != 0:  # CSIDL_PERSONAL
+        return None
+    return Path(buffer.value) / 'TitanfallOnline' / 'Screenshots'
 
 
 def collect_internal_capture(game, name, path, launch_time):
@@ -607,7 +618,33 @@ def validate_masks(values, count, label):
     return values
 
 
-def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_hardpoint_sound=False):
+def material_tree(source):
+    """(file, relative path) for every .vmt and .vtf under SOURCE/materials.
+
+    A custom map mounts no per-map VPK, so materials outside mp_common must be
+    shipped with it (build_tf1_package.py collects them). Linked paths and other
+    file types are refused so the temporary mod can only gain materials."""
+    source = Path(source)
+    root = source / 'materials'
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError(f'--material-files needs an unlinked materials/ folder: {source}')
+    found = []
+    for folder, directories, files in os.walk(root, followlinks=False):
+        parent = Path(folder)
+        for name in directories + files:
+            if (parent / name).is_symlink():
+                raise ValueError(f'linked material path: {parent / name}')
+        for name in sorted(files):
+            if Path(name).suffix.lower() not in ('.vmt', '.vtf'):
+                raise ValueError(f'unsupported material file: {parent / name}')
+            found.append((parent / name, (parent / name).relative_to(source)))
+    if not found:
+        raise ValueError(f'no materials in {root}')
+    return sorted(found)
+
+
+def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_hardpoint_sound=False,
+              materials=()):
     validate_mode(checks.get('mode_check'))
     validate_compat(checks)
     validate_capture(checks.get('cp_capture'), (checks.get('mode_check') or {}).get('mode'))
@@ -615,8 +652,11 @@ def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_h
     validate_titans(checks.get('titans', []))
     validate_spawn(checks.get('spawn_probe'))
     validate_triggers(checks.get('triggers', []))
-    if type(checks.get('engine_screenshots', False)) is not bool:
+    if type(checks.get('engine_screenshots', True)) is not bool:
         raise ValueError('engine_screenshots must be a boolean')
+    if checks.get('engine_screenshot_command', 'screenshot') not in SCREENSHOT_COMMANDS:
+        # 'screenshot <name>' crashes TFO (and R1Delta); only the bare commands are safe.
+        raise ValueError('engine_screenshot_command must be "screenshot" or "jpeg"')
     capture_token = capture_token or 'ares_' + uuid.uuid4().hex
     if not re.fullmatch(r'ares_[a-f0-9]{32}', capture_token):
         raise ValueError('invalid capture token')
@@ -681,12 +721,17 @@ def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_h
     if dialogue is not None:
         (scripts/'game_state_dialog.nut').write_bytes(dialogue)
     shutil.copytree(maps, mod/'mod/maps', ignore=shutil.ignore_patterns('*.map', '*.log', '*.json', '*.prt', '*.srf'))
+    for path, relative in materials:
+        target = mod/'mod'/relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
     base = (mods/'TFORevive.Core/mod/scripts/vscripts/_mapspawn.nut').read_bytes()
     (scripts/'_mapspawn.nut').write_bytes(base + b'\nIncludeScript( "ares_tf1_harness", getroottable() )\n')
     sq = lambda rows: '[' + ', '.join('[' + ', '.join(f'{float(v):.3f}' for v in row) + ']' for row in rows) + ']'
     (scripts/'ares_tf1_harness.nut').write_text(SCRIPT.replace('%NAVIGATION_SCRIPT%', navigation_script(checks.get('navigation_probe'), runtime='tfo')).replace('%NAVIGATION_RUN%', 'ARES_RunNavigation(player); foreach(e in ARES_NavigationEvents) ARES_Log(e)' if checks.get('navigation_probe') else '').replace('%CAPTURE_SCRIPT%', capture_script(checks.get('cp_capture'))).replace('%MODE_SCRIPT%', mode_script(checks.get('mode_check'))).replace('%TITAN_SCRIPT%', titan_script(checks.get('titans', []), 'tfo')).replace('%SPAWN_SCRIPT%', spawn_script(checks.get('spawn_probe'))).replace('%TRIGGER_SCRIPT%', trigger_script(checks.get('triggers', []))).replace('%TRACES%', sq(checks.get('traces', [])))
                                                 .replace('%CAPTURE_TOKEN%', capture_token)
-                                                .replace('%ENGINE_SCREENSHOTS%', 'true' if checks.get('engine_screenshots', False) else 'false')
+                                                .replace('%ENGINE_SCREENSHOTS%', 'true' if checks.get('engine_screenshots', True) else 'false')
+                                                .replace('%ENGINE_SCREENSHOT_COMMAND%', checks.get('engine_screenshot_command', 'screenshot'))
                                                 .replace('%HULLS%', sq(hulls))
                                                 .replace('%TRACE_MASKS%', '[' + ','.join(TRACE_MASKS[m] for m in trace_masks) + ']')
                                                 .replace('%HULL_MASKS%', '[' + ','.join(TRACE_MASKS[m] for m in hull_masks) + ']')
@@ -711,6 +756,9 @@ def main():
     p.add_argument('--checks', type=Path)
     p.add_argument('--sound-file', type=Path, action='append', default=[], help='Explicit sound definition file already listed by Core; repeat as needed')
     p.add_argument('--repair-hardpoint-sound', action='store_true', help='Repair the known commented brace in supplied mp_hardpoints.txt (cp mode only)')
+    p.add_argument('--material-files', type=Path,
+                   help='Folder containing materials/ (.vmt, .vtf) to install with the map, '
+                        'e.g. the tfo/<Name>/mod folder of build_tf1_package.py')
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--timeout', type=int, default=300)
     p.add_argument('--attempts', type=int, default=3)
@@ -748,6 +796,8 @@ def run(args):
     if args.repair_hardpoint_sound:
         sound_options['repair_hardpoint_sound'] = True
     source = map_source(args.maps, args.map)
+    if args.material_files:
+        sound_options['materials'] = material_tree(args.material_files)
     mod = write_mod(args.game, source, checks, capture_token, **sound_options)
     compatibility_path = mod/'compatibility.json'
     compatibility = json.loads(compatibility_path.read_text(encoding='utf-8')) if compatibility_path.is_file() else None
@@ -765,8 +815,14 @@ def run(args):
             command[position:position] = ['+mp_gamemode', checks['mode_check']['mode']]
         # TFO recreates its log on every launch. Its graphics driver sometimes
         # overflows the stack while starting up; such launches are retried.
+        engine_dir = tfo_screenshot_dir() if checks.get('engine_screenshots', True) else None
         for attempt in range(args.attempts):
             launch_time = time.time_ns()
+            # Only files that appear during this launch are taken (and then removed);
+            # the player's own screenshots in the same folder are never touched.
+            known = {entry.name for entry in engine_dir.iterdir()} if engine_dir and engine_dir.is_dir() else set()
+            view_order = []
+            engine_taken = 0
             process = subprocess.Popen(command, cwd=args.game/'Bin')
             handlers = CrashHandlers(process.pid, args.game)
             deadline = time.time() + args.timeout
@@ -784,18 +840,32 @@ def run(args):
                     for view in re.findall(r'\[ARES\] VIEW (\d+)', text):
                         if view not in seen_views:
                             seen_views.add(view)
+                            view_order.append(view)
                             pending_views[view] = time.monotonic()
-                    for view, announced in list(pending_views.items()):
-                        args.output.mkdir(parents=True, exist_ok=True)
-                        path = args.output/f'view{view}.png'
-                        if collect_internal_capture(args.game, capture_token + '_' + view, path, launch_time):
+                    args.output.mkdir(parents=True, exist_ok=True)
+                    if engine_dir is not None:
+                        # The k-th new numbered file belongs to the k-th announced view.
+                        # A late engine frame replaces a window capture of the same view.
+                        for source in fresh_numbered(engine_dir, known, launch_time):
+                            if engine_taken >= len(view_order):
+                                break
+                            view = view_order[engine_taken]
+                            if not convert_frame(source, args.output/f'view{view}.png'):
+                                break
+                            known.add(source.name)
+                            source.unlink()
+                            engine_taken += 1
                             captured.add(view)
                             capture_methods[view] = 'engine'
-                            del pending_views[view]
-                        elif time.monotonic() - announced >= 1 and capture_window(process.pid, path):
-                            captured.add(view)
-                            capture_methods[view] = 'window-fallback'
-                            del pending_views[view]
+                            pending_views.pop(view, None)
+                    for view, announced in list(pending_views.items()):
+                        path = args.output/f'view{view}.png'
+                        if time.monotonic() - announced >= (1.5 if engine_dir is not None else 1):
+                            method = capture_window(process.pid, path, print_first=True)
+                            if method:
+                                captured.add(view)
+                                capture_methods[view] = method
+                                del pending_views[view]
                     if run_stopped(text):
                         time.sleep(4)
                         break
