@@ -229,7 +229,7 @@ class R1HarnessTests(unittest.TestCase):
             r1_harness.validate_checks({'drop_sequential': 'true'})
 
     def test_view_hold_is_cancelled_on_success_and_capture_failure(self):
-        for capture_ok in (True, False):
+        for capture_ok in ('printwindow', None):
             scripts = []
             commands = []
             class FakeControl:
@@ -240,16 +240,121 @@ class R1HarnessTests(unittest.TestCase):
                     commands.append(command)
             checks = r1_harness.validate_checks({'views': [[0, 0, 128, 0, 90]]})
             shots = []
-            with patch('r1_harness.time.sleep'), patch('r1_harness.capture_window', return_value=capture_ok):
+            methods = {}
+            with patch('r1_harness.time.sleep'), patch('r1_harness.capture_window', return_value=capture_ok) as grab:
                 if capture_ok:
-                    r1_harness.run_checks(FakeControl(), checks, 0, self.root, [], shots)
+                    r1_harness.run_checks(FakeControl(), checks, 0, self.root, [], shots, capture_methods=methods)
+                    self.assertEqual(methods, {'0': 'printwindow'})
+                    self.assertTrue(grab.call_args.kwargs['print_first'])
                 else:
                     with self.assertRaisesRegex(RuntimeError, 'screenshot capture failed'):
                         r1_harness.run_checks(FakeControl(), checks, 0, self.root, [], shots)
-            self.assertEqual(commands, ['unpause nomsg', 'sv_cheats 1', 'noclip', 'noclip'])
-            self.assertEqual(len(shots), int(capture_ok))
+            self.assertEqual(commands, ['unpause nomsg', 'sv_cheats 1', 'noclip', 'con_drawnotify 0',
+                                        'con_drawnotify 1', 'noclip'])
+            self.assertEqual(len(shots), int(bool(capture_ok)))
             self.assertIn('::ARES_ViewToken = ""', scripts[-1])
             self.assertEqual(sum('thread ARES_HoldView' in s for s in scripts), 1)
+
+    def test_addon_list_keeps_its_line_endings(self):
+        listing = self.root / 'addonlist.txt'
+        for ending in (b'\n', b'\r\n'):
+            listing.write_bytes(b'"AddonList"' + ending + b'{' + ending + b'}' + ending)
+            r1_harness.write_listing(listing, '"AddonList"\n{\n\t"MRVN.Test"\t"1"\n}\n')
+            data = listing.read_bytes()
+            self.assertEqual(data.count(ending), 4)
+            self.assertEqual(data.replace(b'\r\n', b'\n').count(b'\n'), 4)
+            self.assertFalse(data.startswith(b'\xef\xbb\xbf'))
+
+    def test_blank_frames_are_refused(self):
+        from PIL import Image
+        import tfo_harness
+        self.assertTrue(tfo_harness.image_is_blank(Image.new('RGB', (64, 64), (255, 255, 255))))
+        self.assertTrue(tfo_harness.image_is_blank(Image.new('RGB', (64, 64), (0, 0, 0))))
+        frame = Image.new('RGB', (64, 64), (40, 60, 80))
+        frame.paste((200, 180, 160), (0, 0, 32, 64))
+        self.assertFalse(tfo_harness.image_is_blank(frame))
+
+    def test_capture_window_order_and_covered_screen(self):
+        import tfo_harness
+        path = self.root / 'view.png'
+        with patch('tfo_harness.game_window', return_value=None):
+            self.assertIsNone(tfo_harness.capture_window(1, path, print_first=True))
+        with patch('tfo_harness.game_window', return_value=(5, 640, 480)), \
+                patch('tfo_harness.print_window', return_value=True) as printed:
+            self.assertEqual(tfo_harness.capture_window(1, path, print_first=True), 'printwindow')
+            printed.assert_called_once_with(5, 640, 480, path)
+        fake_user32 = unittest.mock.MagicMock()
+        with patch('tfo_harness.game_window', return_value=(5, 640, 480)), \
+                patch('tfo_harness.print_window', return_value=False), \
+                patch('tfo_harness.window_on_top', return_value=False), \
+                patch('tfo_harness.time.sleep'), \
+                patch.object(tfo_harness.ctypes, 'windll', unittest.mock.MagicMock(user32=fake_user32)), \
+                patch('PIL.ImageGrab.grab') as grab:
+            self.assertIsNone(tfo_harness.capture_window(1, path, print_first=True))
+            grab.assert_not_called()
+            # The window is never left topmost.
+            self.assertEqual(fake_user32.SetWindowPos.call_args.args[1], -2)
+
+    def test_engine_capture_uses_the_bare_numbered_screenshot(self):
+        from PIL import Image
+        folder = self.root / 'Screenshots'
+        folder.mkdir()
+        Image.new('RGB', (8, 8), (9, 9, 9)).save(folder / 'mp_box0000.tga')  # an older capture
+        commands = []
+        class FakeControl:
+            def console(self, command):
+                commands.append(command)
+                Image.new('RGB', (16, 8), (200, 10, 10)).save(folder / 'mp_box0001.tga')
+        out = self.root / 'view_0.png'
+        with patch('r1_harness.time.sleep'):
+            self.assertTrue(r1_harness.engine_capture(FakeControl(), folder, out, owned=True))
+        # 'screenshot <name>' crashes R1Delta 5.0.10; only the bare command may be sent.
+        self.assertEqual(commands, ['screenshot'])
+        with Image.open(out) as frame:
+            self.assertEqual((frame.size, frame.getpixel((0, 0))), ((16, 8), (200, 10, 10)))
+        self.assertFalse((folder / 'mp_box0001.tga').exists())
+        self.assertTrue((folder / 'mp_box0000.tga').exists())
+
+    def test_engine_capture_keeps_files_it_does_not_own_and_times_out(self):
+        from PIL import Image
+        folder = self.root / 'Screenshots'
+        folder.mkdir()
+        class Writes:
+            def console(self, command):
+                Image.new('RGB', (4, 4)).save(folder / 'mp_box0000.tga')
+        with patch('r1_harness.time.sleep'):
+            self.assertTrue(r1_harness.engine_capture(Writes(), folder, self.root / 'a.png', owned=False))
+        self.assertTrue((folder / 'mp_box0000.tga').exists())
+        class Silent:
+            def console(self, command):
+                pass
+        clock = iter(range(0, 100, 1))
+        with patch('r1_harness.time.sleep'), patch('r1_harness.time.monotonic', lambda: next(clock)):
+            self.assertFalse(r1_harness.engine_capture(Silent(), folder, self.root / 'b.png', timeout=3))
+
+    def test_userdir_launch_and_screenshot_folder(self):
+        session = {'app': str(self.root), 'game': str(self.root), 'map': 'mp_box', 'userdir': str(self.root / 'u')}
+        with patch('r1_harness.subprocess.Popen') as popen:
+            r1_harness.launch(session, 1234)
+        command = popen.call_args[0][0]
+        self.assertEqual(command[1:3], ['-r1delta_userdir', str(self.root / 'u')])
+        self.assertEqual(r1_harness.screenshot_dir(session), self.root / 'u' / 'Respawn' / 'R1Delta' / 'Screenshots')
+        with patch.dict(r1_harness.os.environ, {'USERPROFILE': str(self.root)}):
+            self.assertEqual(r1_harness.screenshot_dir({'map': 'x'}),
+                             self.root / 'Saved Games' / 'Respawn' / 'R1Delta' / 'Screenshots')
+
+    def test_find_app_prefers_current_and_crash_reports_are_found(self):
+        app = self.root / 'R1Delta' / 'current'
+        (app / 'r1delta').mkdir(parents=True)
+        (app / 'r1delta' / 'GameInfo.txt').write_text('x')
+        with patch.dict(r1_harness.os.environ, {'LOCALAPPDATA': str(self.root)}):
+            self.assertEqual(r1_harness.find_app(), app)
+        (app / 'crashes').mkdir()
+        self.assertIsNone(r1_harness.newest_crash_report(app, 0))
+        (app / 'crashes' / 'r1delta_crash_1_2.log').write_text('header\nSUMMARY: version=v5 fault=engine+0x1\n')
+        crash = r1_harness.newest_crash_report(app, 0)
+        self.assertEqual(crash['summary'], 'SUMMARY: version=v5 fault=engine+0x1')
+        self.assertIsNone(r1_harness.newest_crash_report(app, 4e9))
 
 
 if __name__ == '__main__':

@@ -20,6 +20,17 @@ checks.json uses the TFO harness schema (harnesses/adapters/tfo_harness.py):
   models/dev/envballs.mdl (chrome, metal and glass spheres) at the eye for every
   view, so each capture shows what the map's cubemaps reflect there. TF1 has no
   weapon_cubemap; the model's spheres sit about 11 units in front of its origin.
+  hide_hud (R1Delta only): true hides the HUD and the weapon in every view.
+
+Screenshots: the engine's own capture is used first. Only the bare, numbered
+'screenshot' command is safe in R1Delta 5.0.10 ('screenshot <name>' crashes
+the game). The file appears in <userdir>/Respawn/R1Delta/Screenshots. A
+capture of the game window with PrintWindow comes next (it reads the DirectX
+surface while other windows cover the game, without taking focus), then a
+screen grab of the raised window, refused when something still covers it.
+capture_methods in report.json says which one made each view. Runs use an
+isolated -r1delta_userdir in OUTPUT/r1delta_userdir unless --user-profile is given, so the player's settings and screenshots stay
+untouched.
 """
 import argparse
 import hashlib
@@ -38,7 +49,7 @@ import urllib.request
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tfo_harness import capture_window, collect_internal_capture, expectation_errors, height_expectations, view_errors, validate_masks, TRACE_MASKS  # noqa: E402
+from tfo_harness import capture_window, expectation_errors, height_expectations, view_errors, validate_masks, TRACE_MASKS  # noqa: E402
 from capture_checks import validate_capture, capture_errors, capture_script
 from screenshots import review_frames
 from mode_checks import validate_mode, mode_errors, mode_script
@@ -95,6 +106,8 @@ def validate_checks(checks):
               for key, width in (('traces', 6), ('hulls', 12), ('views', 5), ('drops', 3))}
     if type(checks.get('engine_screenshots', True)) is not bool:
         raise ValueError('engine_screenshots must be a boolean')
+    if type(checks.get('hide_hud', False)) is not bool:
+        raise ValueError('hide_hud must be a boolean')
     result['navigation_probe'] = validate_navigation(checks.get('navigation_probe'))
     result['mode_check'] = validate_mode(checks.get('mode_check'))
     result['cp_capture'] = validate_capture(checks.get('cp_capture'), (result['mode_check'] or {}).get('mode'))
@@ -102,6 +115,7 @@ def validate_checks(checks):
     result['spawn_probe'] = validate_spawn(checks.get('spawn_probe'))
     result['triggers'] = validate_triggers(checks.get('triggers', []))
     result['engine_screenshots'] = checks.get('engine_screenshots', True)
+    result['hide_hud'] = checks.get('hide_hud', False)
     if any(row[6 + i] > row[9 + i] for row in result['hulls'] for i in range(3)):
         raise ValueError('hull mins must not exceed maxs')
     for key, rows in (('trace_masks', 'traces'), ('hull_masks', 'hulls')):
@@ -135,13 +149,16 @@ def find_app(explicit=None):
     if explicit:
         return resolve_dir(explicit, 'R1Delta app')
     root = Path(os.environ.get('LOCALAPPDATA', '')) / 'R1Delta'
+    # Installs since December 2026 keep the app in R1Delta/current; older ones in app-<version>.
+    if (root / 'current' / 'r1delta' / 'GameInfo.txt').is_file():
+        return root / 'current'
     candidates = []
     for path in root.glob('app-*'):
         match = re.fullmatch(r'app-(\d+(?:\.\d+)*)', path.name)
         if match and (path / 'r1delta' / 'GameInfo.txt').is_file():
             candidates.append((tuple(int(v) for v in match.group(1).split('.')), path))
     if not candidates:
-        raise ValueError('could not find %LOCALAPPDATA%/R1Delta/app-*; pass --r1delta')
+        raise ValueError('could not find %LOCALAPPDATA%/R1Delta/current or app-*; pass --r1delta')
     return max(candidates, key=lambda item: item[0])[1]
 
 
@@ -290,18 +307,24 @@ def prepare(app, game, maps, map_name, models=None, run_id=None, model_source=No
             encoding='utf-8')
         updated = original[:original.rfind('}')] + f'"{addon.name}" "1"\n' + original[original.rfind('}'):]
         listing.parent.mkdir(parents=True, exist_ok=True)
-        listing.write_text(updated, encoding='utf-8')
+        write_listing(listing, updated)
     except BaseException:
         shutil.rmtree(addon, ignore_errors=True)
         if updated is not None and listing.exists() and listing.read_text(encoding='utf-8-sig') == updated:
             if listing_existed:
-                listing.write_text(original, encoding='utf-8')
+                write_listing(listing, original)
             else:
                 listing.unlink()
         raise
     session.update(addon=str(addon), listing=str(listing), listing_existed=listing_existed,
                    addon_sha256=digest(addon / 'addoninfo.txt'))
     return session
+
+
+def write_listing(listing, text):
+    """Write r1/addonlist.txt keeping its line endings (Path.write_text would turn LF into CRLF)."""
+    crlf = listing.exists() and b'\r\n' in listing.read_bytes()
+    listing.write_text(text, encoding='utf-8', newline='\r\n' if crlf else '\n')
 
 
 def cleanup(session):
@@ -332,7 +355,7 @@ def cleanup(session):
     if not session.get('listing_existed', True) and updated.strip() == '"AddonList"\n{\n}':
         listing.unlink()
     else:
-        listing.write_text(updated, encoding='utf-8')
+        write_listing(listing, updated)
 
 
 class Control:
@@ -512,7 +535,8 @@ def run_trigger_checks(control, rows, events):
     raise TimeoutError('trigger probes did not finish')
 
 
-def run_checks(control, checks, pid, output, events, screenshots, game=None, capture_methods=None):
+def run_checks(control, checks, pid, output, events, screenshots, game=None, capture_methods=None,
+               shot_dir=None, shot_dir_owned=False):
     for key, hull in (('traces', False), ('hulls', True)):
         rows = checks[key]
         for first in range(0, len(rows), BATCH):
@@ -528,7 +552,8 @@ def run_checks(control, checks, pid, output, events, screenshots, game=None, cap
                             **{key: [checks[key][index]] if checks.get(key) else []
                                for key in ('drop_velocities', 'drop_angles')})
             single_events = []
-            run_checks(control, isolated, pid, output, single_events, screenshots, game, capture_methods)
+            run_checks(control, isolated, pid, output, single_events, screenshots, game, capture_methods,
+                       shot_dir, shot_dir_owned)
             events.extend(re.sub(r'^(SPAWNED|SAMPLE|DROP) 0\b', lambda m: f'{m[1]} {index}', line)
                           for line in single_events)
             control.squirrel('foreach ( p in ::ARES_Drops ) if ( IsValid( p ) ) p.Destroy()')
@@ -581,8 +606,10 @@ def run_checks(control, checks, pid, output, events, screenshots, game=None, cap
     # Per-frame SetOrigin alone can drift several units between server ticks.
     control.console('sv_cheats 1')
     control.console('noclip')
-    if checks.get('cubemap_balls'):
-        # The rifle and HUD would cover the spheres.
+    control.console('con_drawnotify 0')  # console lines would cover the top left of every frame
+    hide_hud = checks.get('cubemap_balls') or checks.get('hide_hud')
+    if hide_hud:
+        # The rifle and HUD would cover the spheres or the map.
         control.console('r_drawviewmodel 0')
         control.console('cl_drawhud 0')
     try:
@@ -597,20 +624,15 @@ def run_checks(control, checks, pid, output, events, screenshots, game=None, cap
                 events += control.squirrel(f'local p = GetPlayerArray()[0]; printl( "[ARES] VIEW {i} origin=" + '
                                            'p.GetOrigin() + " eye=" + p.EyePosition() + " alive=" + IsAlive( p ) )')
                 path = output / f'view_{i}.png'
-                internal = False
-                if game is not None and checks.get('engine_screenshots', False):
-                    name = 'ares_' + token + '_' + str(i)
-                    requested = time.time_ns()
-                    control.console('screenshot ' + name)
-                    for _ in range(8):
-                        time.sleep(.25)
-                        if collect_internal_capture(game, name, path, requested):
-                            internal = True
-                            break
-                if not internal and not capture_window(pid, path):
-                    raise RuntimeError(f'VIEW {i}: screenshot capture failed')
+                method = None
+                if shot_dir is not None and checks.get('engine_screenshots', False):
+                    method = 'engine' if engine_capture(control, shot_dir, path, owned=shot_dir_owned) else None
+                if method is None:
+                    method = capture_window(pid, path, print_first=True)
+                if not method:
+                    raise RuntimeError(f'VIEW {i}: screenshot capture failed (engine, PrintWindow and an uncovered screen grab all failed)')
                 if capture_methods is not None:
-                    capture_methods[str(i)] = 'engine' if internal else 'window-fallback'
+                    capture_methods[str(i)] = method
                 screenshots.append(str(path))
             finally:
                 control.squirrel(f'if ( "ARES_ViewToken" in getroottable() && ::ARES_ViewToken == "{token}" ) '
@@ -618,8 +640,10 @@ def run_checks(control, checks, pid, output, events, screenshots, game=None, cap
     finally:
         if checks.get('cubemap_balls'):
             control.squirrel('if ( "ARES_Balls" in getroottable() && IsValid( ::ARES_Balls ) ) ::ARES_Balls.Destroy()')
+        if hide_hud:
             control.console('r_drawviewmodel 1')
             control.console('cl_drawhud 1')
+        control.console('con_drawnotify 1')
         control.console('noclip')
 
 
@@ -661,7 +685,60 @@ def launch(session, port):
         raise ValueError('build_navigation must be a boolean')
     if build_navigation:
         command.insert(1, AIN_BUILD_FLAG)
+    if session.get('userdir'):
+        # Settings, profile and screenshots go here instead of the player's Saved Games
+        # (r1delta/src/windows/userdir.cpp).
+        command[1:1] = ['-r1delta_userdir', str(session['userdir'])]
     return subprocess.Popen(command, cwd=game, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def screenshot_dir(session):
+    """Where R1Delta's engine writes screenshots: <userdir>/Respawn/R1Delta/Screenshots, the
+    user directory being -r1delta_userdir or the player's Saved Games."""
+    root = Path(session['userdir']) if session.get('userdir') else Path(os.environ.get('USERPROFILE', '')) / 'Saved Games'
+    return root / 'Respawn' / 'R1Delta' / 'Screenshots'
+
+
+def engine_capture(control, folder, path, timeout=6.0, owned=False):
+    """Take an engine screenshot and convert it to PNG at path.
+
+    Only the bare, auto-numbered 'screenshot' command is used. In R1Delta 5.0.10,
+    'screenshot <name>' throws an unhandled C++ exception that ends the game, and
+    'jpeg <name>' and cl_screenshotname write nothing. The new file is the one that was not
+    in the folder before the command. It is deleted after conversion only if the folder
+    belongs to this run (owned)."""
+    from PIL import Image
+    folder = Path(folder)
+    before = {p.name for p in folder.glob('*')} if folder.is_dir() else set()
+    control.console('screenshot')
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        time.sleep(0.25)
+        if not folder.is_dir():
+            continue
+        for source in sorted(p for p in folder.glob('*.tga') if p.name not in before):
+            try:
+                with Image.open(source) as frame:
+                    frame.load()
+                    Path(path).parent.mkdir(parents=True, exist_ok=True)
+                    frame.convert('RGB').save(path, format='PNG')
+            except (OSError, ValueError):
+                continue  # still being written
+            if owned:
+                source.unlink()
+            return True
+    return False
+
+
+def newest_crash_report(app, since):
+    """The R1Delta crash report written after `since` (epoch seconds), with its summary line."""
+    reports = [p for p in (Path(app) / 'crashes').glob('r1delta_crash_*.log') if p.stat().st_mtime >= since]
+    if not reports:
+        return None
+    path = max(reports, key=lambda p: p.stat().st_mtime)
+    summary = next((line.strip() for line in path.read_text(encoding='utf-8', errors='replace').splitlines()[:20]
+                    if line.startswith('SUMMARY:')), '')
+    return {'path': str(path), 'summary': summary}
 
 
 def stop(process, control):
@@ -678,6 +755,7 @@ def stop(process, control):
 def attempt(session, checks, output, timeout):
     port = free_port()
     control = Control(port)
+    launched = time.time()
     process = launch(session, port)
     report = {'map': session['map'], 'events': [], 'errors': [], 'screenshots': [], 'loaded': False, 'finished': False}
     start = time.monotonic()
@@ -730,7 +808,8 @@ def attempt(session, checks, output, timeout):
         run_titan_checks(control, checks.get('titans', []), report['events'])
         run_trigger_checks(control, checks.get('triggers', []), report['events'])
         run_checks(control, checks, process.pid, output, report['events'], report['screenshots'],
-                   Path(session['game']), report['capture_methods'])
+                   Path(session['game']), report['capture_methods'],
+                   shot_dir=screenshot_dir(session), shot_dir_owned=bool(session.get('userdir')))
         report['events'].append('DONE')
         report['finished'] = True
     except Exception as error:
@@ -742,6 +821,12 @@ def attempt(session, checks, output, timeout):
             pass
     finally:
         stop(process, control)
+    if not report['finished']:
+        # R1Delta writes a report with a call stack and the last console lines when it crashes.
+        crash = newest_crash_report(session['app'], launched)
+        if crash:
+            report['crash_report'] = crash
+            report['errors'].append('R1Delta crashed: ' + (crash['summary'] or crash['path']))
     if report['finished']:
         report['errors'] += capture_errors(report['events'], checks.get('cp_capture'))
         report['errors'] += mode_errors(report['events'], checks.get('mode_check'))
@@ -775,6 +860,9 @@ def main(argv=None):
     p.add_argument('--keep-startup-videos', action='store_true',
                    help='leave r1/media/startupvids.txt alone (by default it is emptied; the original is kept '
                         'as startupvids.txt.ares-original, restore with harness_common.py restore-videos)')
+    p.add_argument('--user-profile', action='store_true',
+                   help="use the player's own R1Delta settings and profile (Saved Games/Respawn/R1Delta) instead of "
+                        'an isolated user directory in OUTPUT/r1delta_userdir')
     args = p.parse_args(argv)
     if not 30 <= args.timeout <= 3600 or args.attempts < 1:
         p.error('--timeout must be 30..3600 and --attempts at least 1')
@@ -785,6 +873,8 @@ def main(argv=None):
         session = prepare(find_app(args.r1delta), find_game(args.game), args.maps, args.map,
                           precache if (checks['drops'] or checks['cubemap_balls']) else None,
                           model_source=args.model_files, material_source=args.material_files)
+        if not args.user_profile:
+            session['userdir'] = str((args.output / 'r1delta_userdir').resolve())
     except Exception as error:  # report.json in the usual place, whatever failed
         write_failure_report(args.output, args.map, error)
         return 1

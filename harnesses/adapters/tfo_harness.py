@@ -473,9 +473,10 @@ def collect_internal_capture(game, name, path, launch_time):
     return collect_engine_screenshot(roots, name, path, launch_time)
 
 
-def capture_window(pid, path):
-    """Saves the visible client area of the process's main window."""
-    from PIL import ImageGrab
+def game_window(pid, path=None):
+    """The process's engine window as (hwnd, width, height), or None.
+
+    The visible windows are listed in PATH.windows.txt when PATH is given."""
     user32 = ctypes.windll.user32
     found = []
     def visit(hwnd, _):
@@ -495,27 +496,104 @@ def capture_window(pid, path):
         seen.append(f'{name.value} {rect.right}x{rect.bottom}')
         # The engine's window, not the launcher's web UI windows.
         engine = name.value.startswith(('Respawn', 'Valve'))
-        if rect.right >= 640 and (best is None or engine > best[2]):
-            best = (hwnd, rect, engine)
-    Path(path).with_suffix('.windows.txt').write_text('\n'.join(seen))
-    if best is None:
+        if rect.right >= 640 and (best is None or engine > best[3]):
+            best = (hwnd, rect.right, rect.bottom, engine)
+    if path is not None:
+        Path(path).with_suffix('.windows.txt').write_text('\n'.join(seen))
+    return best[:3] if best else None
+
+
+def image_is_blank(image, spread=2.0):
+    """True for a frame of one colour (PrintWindow's failure mode is plain white or black)."""
+    from PIL import ImageStat
+    return max(ImageStat.Stat(image.convert('L')).stddev) < spread
+
+
+def print_window(hwnd, width, height, path):
+    """Saves the window's client area with PrintWindow(PW_RENDERFULLCONTENT | PW_CLIENTONLY).
+
+    This reads the DirectX surface even while other windows cover the game and
+    does not take focus. Without PW_RENDERFULLCONTENT the frame is blank, so a
+    blank result is refused (False) and nothing is saved."""
+    from PIL import Image
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+
+    class Header(ctypes.Structure):
+        _fields_ = [('biSize', ctypes.wintypes.DWORD), ('biWidth', ctypes.c_long), ('biHeight', ctypes.c_long),
+                    ('biPlanes', ctypes.wintypes.WORD), ('biBitCount', ctypes.wintypes.WORD),
+                    ('biCompression', ctypes.wintypes.DWORD), ('biSizeImage', ctypes.wintypes.DWORD),
+                    ('biXPelsPerMeter', ctypes.c_long), ('biYPelsPerMeter', ctypes.c_long),
+                    ('biClrUsed', ctypes.wintypes.DWORD), ('biClrImportant', ctypes.wintypes.DWORD)]
+    screen = user32.GetDC(hwnd)
+    memory = gdi32.CreateCompatibleDC(screen)
+    bitmap = gdi32.CreateCompatibleBitmap(screen, width, height)
+    try:
+        gdi32.SelectObject(memory, bitmap)
+        if not user32.PrintWindow(hwnd, memory, 3):
+            return False
+        header = Header(ctypes.sizeof(Header), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+        pixels = ctypes.create_string_buffer(width * height * 4)
+        if gdi32.GetDIBits(memory, bitmap, 0, height, pixels, ctypes.byref(header), 0) != height:
+            return False
+    finally:
+        gdi32.DeleteObject(bitmap)
+        gdi32.DeleteDC(memory)
+        user32.ReleaseDC(hwnd, screen)
+    image = Image.frombuffer('RGB', (width, height), pixels, 'raw', 'BGRX', 0, 1)
+    if image_is_blank(image):
         return False
-    hwnd, rect, _ = best
-    # PrintWindow returns a blank image for the engine's DirectX window, so the
-    # screen is read instead. Windows only lets a background process raise a
-    # window after a key event; the window is topmost while it is captured.
+    image.save(path)
+    return True
+
+
+def window_on_top(hwnd, width, height):
+    """True when the window owns the screen pixels at the centre and corners of its client area."""
+    user32 = ctypes.windll.user32
+    user32.WindowFromPoint.argtypes = [ctypes.wintypes.POINT]
+    user32.WindowFromPoint.restype = ctypes.wintypes.HWND
+    user32.GetAncestor.restype = ctypes.wintypes.HWND
+    for x, y in ((width // 2, height // 2), (8, 8), (width - 9, 8), (8, height - 9), (width - 9, height - 9)):
+        point = ctypes.wintypes.POINT(x, y)
+        user32.ClientToScreen(hwnd, ctypes.byref(point))
+        owner = user32.WindowFromPoint(point)
+        if not owner or user32.GetAncestor(owner, 2) != hwnd:  # GA_ROOT
+            return False
+    return True
+
+
+def capture_window(pid, path, print_first=False):
+    """Saves the client area of the process's engine window.
+
+    Returns the method used ('printwindow' or 'window-fallback'), or None. With
+    PRINT_FIRST, PrintWindow is tried before the screen is read. A screen grab
+    is refused when another window still covers the game after it was raised,
+    so a desktop or another program is never saved as a game frame."""
+    best = game_window(pid, path)
+    if best is None:
+        return None
+    hwnd, width, height = best
+    if print_first and print_window(hwnd, width, height, path):
+        return 'printwindow'
+    # Windows only lets a background process raise a window after a key event;
+    # the window is topmost while it is captured.
     from PIL import ImageGrab
+    user32 = ctypes.windll.user32
     user32.keybd_event(0x12, 0, 0, 0)
     user32.keybd_event(0x12, 0, 2, 0)
     user32.ShowWindow(hwnd, 9)
     user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0003)  # HWND_TOPMOST, no move or size
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.6)
-    corner = ctypes.wintypes.POINT(0, 0)
-    user32.ClientToScreen(hwnd, ctypes.byref(corner))
-    ImageGrab.grab((corner.x, corner.y, corner.x + rect.right, corner.y + rect.bottom), all_screens=True).save(path)
-    user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0003)  # HWND_NOTOPMOST
-    return True
+    try:
+        if not window_on_top(hwnd, width, height):
+            return None
+        corner = ctypes.wintypes.POINT(0, 0)
+        user32.ClientToScreen(hwnd, ctypes.byref(corner))
+        ImageGrab.grab((corner.x, corner.y, corner.x + width, corner.y + height), all_screens=True).save(path)
+    finally:
+        user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0003)  # HWND_NOTOPMOST
+    return 'window-fallback'
 
 
 TRACE_MASKS = {name: 'TRACE_MASK_' + name.upper()
