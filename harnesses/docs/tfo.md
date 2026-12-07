@@ -480,3 +480,30 @@ trace masks and hulls, and per node the graph's script bits plus samples of
 `tf1_flight_profile.py` turns the report into the profile its AIN generator
 uses for the flight bits. The run fails unless `FLIGHT DONE` is logged. The
 numbers come from the user's install: keep the report and profile local.
+
+### Drop probe
+
+`drop_probe` (`harnesses/adapters/drop_checks.py`) checks that titanfalls, drop
+pods and dropships can use the map's AI graph:
+
+```json
+{"drop_probe": {"points": [[0, -384, 0, 90], [640, 0, 0, 180]],
+ "optional": [[1, "strafe"]], "expect": "spawn", "live": true, "ground": 8}}
+```
+
+At each point it asks the game's `GetSpawnPointForStyle` for a titan hotdrop,
+drop pod, both dropship animations and the `ZIPLINE_NPC` style that AI game
+modes use, and logs the node, yaw and that node's flight bit (`DROPS SELECT`).
+With `live` it then drops an atlas with the replacement titan's animation
+(`SuperHotDropGenericTitan`; an offline player has no titan loadout for
+`ForceReplacementTitan`), a drop pod (`LaunchDropPodToGround`) and a zipline
+dropship at the first point, and logs where each actor ends up and its height
+above the ground (`DROPS LANDED`).
+
+`expect: "spawn"` fails a lookup that finds nothing or a node without its bit,
+except pairs listed in `optional`, and fails actors that are dead or above
+`ground`. `expect: "none"` (a graph without flight bits) fails any lookup that
+finds a node. To judge a generated graph, run the same checks on the graph
+TFORevive builds (`+ai_ainRebuildOnMapStart 1`) and compare the `SELECT` lines.
+Wrap runs in `tfo_sentry_patch.py run`: without it, TFO often crashes before
+the map loads (see [Startup blockers](#startup-blockers)).
