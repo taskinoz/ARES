@@ -618,26 +618,38 @@ def validate_masks(values, count, label):
     return values
 
 
-def material_tree(source):
-    """(file, relative path) for every .vmt and .vtf under SOURCE/materials.
+MATERIAL_EXTENSIONS = {'.vmt', '.vtf'}
+MODEL_EXTENSIONS = {'.mdl', '.vvd', '.vvc', '.vtx', '.phy', '.ani'}
 
-    A custom map mounts no per-map VPK, so materials outside mp_common must be
-    shipped with it (build_tf1_package.py collects them). Linked paths and other
-    file types are refused so the temporary mod can only gain materials."""
+
+def material_tree(source):
+    """(file, relative path) for every .vmt and .vtf under SOURCE/materials and,
+    when SOURCE/models exists, every model file under it.
+
+    Retail materials and models load from Data/*.pkg; a package's own ones must
+    be installed with the map (build_tf1_package.py ships them). Linked paths and
+    other file types are refused so the temporary mod can only gain materials
+    and models."""
     source = Path(source)
     root = source / 'materials'
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f'--material-files needs an unlinked materials/ folder: {source}')
+    trees = [(root, MATERIAL_EXTENSIONS)]
+    if (source / 'models').exists():
+        if (source / 'models').is_symlink() or not (source / 'models').is_dir():
+            raise ValueError(f'linked material path: {source / "models"}')
+        trees.append((source / 'models', MODEL_EXTENSIONS))
     found = []
-    for folder, directories, files in os.walk(root, followlinks=False):
-        parent = Path(folder)
-        for name in directories + files:
-            if (parent / name).is_symlink():
-                raise ValueError(f'linked material path: {parent / name}')
-        for name in sorted(files):
-            if Path(name).suffix.lower() not in ('.vmt', '.vtf'):
-                raise ValueError(f'unsupported material file: {parent / name}')
-            found.append((parent / name, (parent / name).relative_to(source)))
+    for tree, allowed in trees:
+        for folder, directories, files in os.walk(tree, followlinks=False):
+            parent = Path(folder)
+            for name in directories + files:
+                if (parent / name).is_symlink():
+                    raise ValueError(f'linked material path: {parent / name}')
+            for name in sorted(files):
+                if Path(name).suffix.lower() not in allowed:
+                    raise ValueError(f'unsupported material file: {parent / name}')
+                found.append((parent / name, (parent / name).relative_to(source)))
     if not found:
         raise ValueError(f'no materials in {root}')
     return sorted(found)
@@ -757,7 +769,7 @@ def main():
     p.add_argument('--sound-file', type=Path, action='append', default=[], help='Explicit sound definition file already listed by Core; repeat as needed')
     p.add_argument('--repair-hardpoint-sound', action='store_true', help='Repair the known commented brace in supplied mp_hardpoints.txt (cp mode only)')
     p.add_argument('--material-files', type=Path,
-                   help='Folder containing materials/ (.vmt, .vtf) to install with the map, '
+                   help='Folder containing materials/ (.vmt, .vtf) and optionally models/ to install with the map, '
                         'e.g. the tfo/<Name>/mod folder of build_tf1_package.py')
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--timeout', type=int, default=300)

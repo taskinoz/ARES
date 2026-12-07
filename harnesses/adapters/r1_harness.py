@@ -192,21 +192,28 @@ def model_files(source, models):
 
 
 def material_files(source):
-    """Stage an explicit materials-only tree; never admit scripts or linked files."""
+    """Stage an explicit materials/ tree and, when present, a models/ tree (a
+    package's custom models); never admit scripts or linked files."""
     source = resolve_dir(source, 'material files')
     root = source / 'materials'
     if not root.is_dir() or linked(root):
         raise ValueError('material files must contain an unlinked materials/ directory')
     found = []
-    for folder, directories, files in os.walk(root, followlinks=False):
-        parent = Path(folder)
-        if any(linked(parent / name) for name in directories + files):
+    trees = [(root, {'.vmt', '.vtf'})]
+    if (source / 'models').exists():
+        if linked(source / 'models') or not (source / 'models').is_dir():
             raise ValueError('linked material paths are not supported')
-        for name in sorted(files):
-            path = parent / name
-            if path.suffix.lower() not in {'.vmt', '.vtf'}:
-                raise ValueError(f'unsupported material file: {path.name}')
-            found.append((path, path.relative_to(source)))
+        trees.append((source / 'models', MODEL_EXTENSIONS))
+    for tree, allowed in trees:
+        for folder, directories, files in os.walk(tree, followlinks=False):
+            parent = Path(folder)
+            if any(linked(parent / name) for name in directories + files):
+                raise ValueError('linked material paths are not supported')
+            for name in sorted(files):
+                path = parent / name
+                if path.suffix.lower() not in allowed:
+                    raise ValueError(f'unsupported material file: {path.name}')
+                found.append((path, path.relative_to(source)))
     if not found:
         raise ValueError('material files tree is empty')
     return sorted(found)
@@ -853,7 +860,9 @@ def main(argv=None):
                    help="Loose model tree (e.g. Titanfall Online's assets_dump) to stage drop models from; "
                         'needed for drops on compiled maps')
     p.add_argument('--material-files', type=Path,
-                   help='Explicit tree containing materials/*.vmt and *.vtf dependencies to stage')
+                   help='Explicit tree containing materials/*.vmt and *.vtf dependencies to stage, '
+                        'plus models/ (.mdl, .vvd, .vtx, ...) when present, e.g. r1delta/<Name> of '
+                        'build_tf1_package.py')
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--timeout', type=int, default=300, help='Seconds to start, load and spawn')
     p.add_argument('--attempts', type=int, default=3)

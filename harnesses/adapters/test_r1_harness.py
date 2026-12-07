@@ -104,6 +104,20 @@ class R1HarnessTests(unittest.TestCase):
         r1_harness.cleanup(session)
         self.assertFalse(addon.exists())
 
+    def test_package_models_are_staged_with_materials(self):
+        source = self.root / 'package'
+        (source / 'materials/mrvn').mkdir(parents=True)
+        (source / 'materials/mrvn/crate.vmt').write_text('VertexLitGeneric {}')
+        (source / 'models/mrvn').mkdir(parents=True)
+        for part in ('mdl', 'vvd', 'dx11.vtx', 'phy'):
+            (source / f'models/mrvn/crate.{part}').write_bytes(part.encode())
+        staged = sorted(relative.as_posix() for _, relative in r1_harness.material_files(source))
+        self.assertEqual(staged, ['materials/mrvn/crate.vmt', 'models/mrvn/crate.dx11.vtx', 'models/mrvn/crate.mdl',
+                                  'models/mrvn/crate.phy', 'models/mrvn/crate.vvd'])
+        (source / 'models/mrvn/run.nut').write_text('script')
+        with self.assertRaisesRegex(ValueError, 'unsupported material file'):
+            r1_harness.material_files(source)
+
     def test_material_tree_rejects_scripts_before_staging(self):
         source = self.root / 'assets'
         (source / 'materials').mkdir(parents=True)

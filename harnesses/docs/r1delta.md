@@ -61,7 +61,11 @@ Omit `--maps` to test a retail map. `--game` defaults to R1Delta's registry
 - **Material dependencies.** `--material-files DIR` stages an explicit loose
   tree containing `materials/**/*.vmt` and `materials/**/*.vtf` in the owned
   addon. Supply the material's complete texture, cubemap and bottom-material
-  dependencies. Linked paths, empty trees and other file types are rejected.
+  dependencies. A `models/` folder beside `materials/` (model files only:
+  `.mdl`, `.vvd`, `.vtx`, `.phy`, ...) is staged too, so the `r1delta/<Name>`
+  folder of `build_tf1_package.py` installs whole; the TFO harness does the
+  same with `tfo/<Name>/mod`. A model left out draws as the error model.
+  Linked paths, empty trees and other file types are rejected.
   This stages supplied files; it does not discover or convert dependencies.
 - **Paused server.** On maps without a match intro, the loadout menu pauses
   the server and physics stops. The harness sends `unpause nomsg` once the

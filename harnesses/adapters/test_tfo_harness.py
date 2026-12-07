@@ -41,6 +41,26 @@ def close_process(process):
     process._handle.Close()
 
 
+class MaterialTreeTests(unittest.TestCase):
+    def test_package_models_are_installed_with_materials(self):
+        from tfo_harness import material_tree
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            (source / 'materials/mrvn').mkdir(parents=True)
+            (source / 'materials/mrvn/crate.vmt').write_text('VertexLitGeneric {}')
+            found = [r.as_posix() for _, r in material_tree(source)]
+            self.assertEqual(found, ['materials/mrvn/crate.vmt'])
+            (source / 'models/mrvn').mkdir(parents=True)
+            for part in ('mdl', 'vvd', 'dx11.vtx'):
+                (source / f'models/mrvn/crate.{part}').write_bytes(b'x')
+            found = [r.as_posix() for _, r in material_tree(source)]
+            self.assertEqual(found, ['materials/mrvn/crate.vmt', 'models/mrvn/crate.dx11.vtx',
+                                     'models/mrvn/crate.mdl', 'models/mrvn/crate.vvd'])
+            (source / 'models/mrvn/crate.nut').write_text('script')
+            with self.assertRaisesRegex(ValueError, 'unsupported material file'):
+                material_tree(source)
+
+
 class TfoHarnessTests(unittest.TestCase):
     def test_map_source_accepts_maps_folder(self):
         with tempfile.TemporaryDirectory() as folder:
