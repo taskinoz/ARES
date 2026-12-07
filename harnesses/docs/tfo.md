@@ -468,3 +468,15 @@ goal helper's `null` angle parameter. The earlier TFO control forcing facing
 MRVN-Radiant's navigation checkpoint. Radius, clearance and hold criteria were
 not relaxed. Piloting, combat, other titan types, default AI, dynamic obstacles
 and fixed-facing behavior remain open.
+
+### Flight profile
+
+`flight_profile` (`true`, or `{"nodes": N}` with N from 0 to 4096, default 64)
+logs `FLIGHT ...` events with what TFO's `_flightpath_shared.nut` measures from
+animations once a map loads: dropship flight paths, deploy frames and rope
+attachments, the grunt's zipline offset, the titan's hotdrop impact offset, the
+trace masks and hulls, and per node the graph's script bits plus samples of
+`GetNeighborNodes` and `GetNearestNodeToPos`. MRVN-Radiant's
+`tf1_flight_profile.py` turns the report into the profile its AIN generator
+uses for the flight bits. The run fails unless `FLIGHT DONE` is logged. The
+numbers come from the user's install: keep the report and profile local.
