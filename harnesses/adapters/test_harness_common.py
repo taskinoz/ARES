@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness_common import (VIDEO_BACKUP, VIDEO_LIST, restore_startup_videos, skip_startup_videos,  # noqa: E402
                             split_console_commands, write_failure_report)
-from tfo_harness import expectation_errors, height_expectations  # noqa: E402
+from tfo_harness import console_token, expectation_errors, height_expectations, insert_console  # noqa: E402
 
 ORIGINAL = b'media/respawn.bik\r\nmedia/ea.bik\r\n'
 
@@ -61,6 +61,18 @@ class ConsoleCommands(unittest.TestCase):
         for line in ('', ' ; ', 'a\nb', None, 3):
             with self.assertRaises(ValueError):
                 split_console_commands(line)
+
+
+class ConsoleVariables(unittest.TestCase):
+    def test_inserted_before_map(self):
+        command = insert_console(['tfo.exe', '-noborder', '+map', 'mp_x'], [('ai_ainRebuildOnMapStart', '1')])
+        self.assertEqual(command, ['tfo.exe', '-noborder', '+ai_ainRebuildOnMapStart', '1', '+map', 'mp_x'])
+
+    def test_rejects_anything_but_tokens(self):
+        self.assertEqual(console_token('sv_cheats'), 'sv_cheats')
+        for bad in ('a;quit', 'a b', '+map', '', 'x' * 65):
+            with self.assertRaises(Exception):
+                console_token(bad)
 
 
 class FailureReport(unittest.TestCase):

@@ -760,6 +760,21 @@ def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_h
     return mod
 
 
+def console_token(value):
+    if not re.fullmatch(r'[A-Za-z0-9_.\-]{1,64}', value):
+        raise argparse.ArgumentTypeError('console names and values must be simple tokens')
+    return value
+
+
+def insert_console(command, pairs):
+    """Put +NAME VALUE for each pair just before +map, so it applies to the map load."""
+    command = list(command)
+    for name, value in pairs:
+        position = command.index('+map')
+        command[position:position] = ['+' + name, value]
+    return command
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--game', type=Path, required=True)
@@ -775,6 +790,10 @@ def main():
     p.add_argument('--timeout', type=int, default=300)
     p.add_argument('--attempts', type=int, default=3)
     p.add_argument('--enable', action='append', default=[], help='Also enable this installed mod, e.g. Titanfall1.Content.Client')
+    p.add_argument('--console', nargs=2, action='append', default=[], metavar=('NAME', 'VALUE'),
+                   type=console_token,
+                   help='Set a console variable before +map, e.g. --console ai_ainRebuildOnMapStart 1 '
+                        '(TFORevive then builds the AI graph and writes Local/ain_generated/<map>.ain)')
     args = p.parse_args()
     if args.attempts < 1 or args.timeout < 1:
         p.error('--attempts and --timeout must be positive')
@@ -825,6 +844,7 @@ def run(args):
         if checks.get('mode_check') is not None:
             position = command.index('+map')
             command[position:position] = ['+mp_gamemode', checks['mode_check']['mode']]
+        command = insert_console(command, args.console)
         # TFO recreates its log on every launch. Its graphics driver sometimes
         # overflows the stack while starting up; such launches are retried.
         engine_dir = tfo_screenshot_dir() if checks.get('engine_screenshots', True) else None
