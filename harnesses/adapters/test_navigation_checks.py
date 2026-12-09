@@ -25,6 +25,13 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(navigation_errors([], None), [])
         self.assertEqual(navigation_script(None), '')
 
+    def test_floor_is_optional(self):
+        probe = {k: v for k, v in PROBE.items() if k != 'floor_z'}
+        self.assertEqual(validate_navigation(probe), probe)
+        rows = [r.replace(' 0.03125))', ' 96.03125))') if 'SAMPLE 2' in r else r for r in events()]
+        self.assertEqual(navigation_errors(rows, probe), [])
+        self.assertTrue(navigation_errors(rows, PROBE))
+
     def test_bad_config(self):
         for key, value in [('start', [0, 0]), ('goal', [-400, 0, 1]), ('nodes', True),
                            ('samples', 4), ('samples', 31), ('wait', float('nan')),

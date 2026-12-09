@@ -25,8 +25,9 @@ def validate_navigation(probe):
     for key, default, low, high in [('nodes', None, 2, 32767), ('samples', 12, 5, 30)]:
         if type(probe.get(key, default)) is not int or not low <= probe.get(key, default) <= high:
             raise ValueError(f'navigation {key} outside bounds')
+    # floor_z is optional: without it a route may change floors (stairs, ramps, lifts).
     for key, default, low, high in [('wait', 1, .25, 2), ('radius', 24, 1, 32),
-                                   ('floor_z', None, -16384, 16384)]:
+                                   ('floor_z', 0, -16384, 16384)]:
         value = probe.get(key, default)
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError(f'navigation {key} outside bounds')
@@ -139,7 +140,7 @@ def navigation_errors(events, probe):
                 xyz = [float(v.strip()) for v in match[1].split(',')] if match else []
                 if len(xyz) != 3 or not all(math.isfinite(v) and abs(v) <= 16384 for v in xyz):
                     raise ValueError()
-                if abs(xyz[2] + bounds_bottom - probe['floor_z']) > 2:
+                if 'floor_z' in probe and abs(xyz[2] + bounds_bottom - probe['floor_z']) > 2:
                     raise ValueError()
                 if label == 'START' and math.dist(xyz, expected_start) > (2 if leg == 0 else probe.get('radius', 24)):
                     raise ValueError()
