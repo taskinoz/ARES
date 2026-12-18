@@ -210,9 +210,11 @@ requires visual review.
 
 
 Optional `trace_masks` and `hull_masks` arrays select one mask per corresponding
-probe row: `playersolid`, `solid`, `shot` or `water`. Empty/omitted arrays retain
-`playersolid`. Nonempty arrays must match the probe count. Values are mapped to
-known engine constants, never interpolated as arbitrary script expressions.
+probe row: `playersolid`, `solid`, `shot` or `water`, or a numeric mask (an integer
+from 1 to 0xFFFFFFFF, for example 71319601 = 0x4404031, the AI safety rays' mask).
+Empty/omitted arrays retain `playersolid`. Nonempty arrays must match the probe count.
+Names are mapped to known engine constants and integers are written as decimal
+literals, never interpolated as arbitrary script expressions.
 These traces do not replace actual fired-projectile or titan gameplay tests.
 
 

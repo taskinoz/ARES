@@ -177,8 +177,11 @@ class TfoHarnessTests(unittest.TestCase):
         from tfo_harness import validate_masks
         self.assertEqual(validate_masks([], 2, 'test'), [])
         self.assertEqual(validate_masks(['shot', 'water'], 2, 'test'), ['shot', 'water'])
-        for values in (None, 'shot', ['solid'], ['shot', None], ['shot', 1],
-                       ['shot', 'unknown'], ['shot', 'water);evil()']):
+        self.assertEqual(validate_masks(['shot', 0x4404031], 2, 'test'), ['shot', 0x4404031])
+        from tfo_harness import mask_token
+        self.assertEqual([mask_token(m) for m in ('shot', 0x4404031)], ['TRACE_MASK_SHOT', '71319601'])
+        for values in (None, 'shot', ['solid'], ['shot', None], ['shot', 0], ['shot', -1], ['shot', True],
+                       ['shot', 1 << 32], ['shot', 1.5], ['shot', 'unknown'], ['shot', 'water);evil()']):
             with self.assertRaises(ValueError):
                 validate_masks(values, 2, 'test')
 

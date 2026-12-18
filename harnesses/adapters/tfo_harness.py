@@ -619,10 +619,16 @@ TRACE_MASKS = {name: 'TRACE_MASK_' + name.upper()
 
 
 def validate_masks(values, count, label):
+    """Mask names, or raw contents masks as integers (0x4404031: the AI builder's safety rays)."""
     if (not isinstance(values, list) or (values and len(values) != count) or
-            any(not isinstance(value, str) or value not in TRACE_MASKS for value in values)):
-        raise ValueError(f'{label} must be empty or match probe rows with known trace mask names')
+            any(not (isinstance(value, str) and value in TRACE_MASKS or
+                     type(value) is int and 0 < value < 1 << 32) for value in values)):
+        raise ValueError(f'{label} must be empty or match probe rows with known trace mask names or integers')
     return values
+
+
+def mask_token(value):
+    return str(value) if type(value) is int else TRACE_MASKS[value]
 
 
 MATERIAL_EXTENSIONS = {'.vmt', '.vtf'}
@@ -754,8 +760,8 @@ def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_h
                                                 .replace('%ENGINE_SCREENSHOTS%', 'true' if checks.get('engine_screenshots', True) else 'false')
                                                 .replace('%ENGINE_SCREENSHOT_COMMAND%', checks.get('engine_screenshot_command', 'screenshot'))
                                                 .replace('%HULLS%', sq(hulls))
-                                                .replace('%TRACE_MASKS%', '[' + ','.join(TRACE_MASKS[m] for m in trace_masks) + ']')
-                                                .replace('%HULL_MASKS%', '[' + ','.join(TRACE_MASKS[m] for m in hull_masks) + ']')
+                                                .replace('%TRACE_MASKS%', '[' + ','.join(mask_token(m) for m in trace_masks) + ']')
+                                                .replace('%HULL_MASKS%', '[' + ','.join(mask_token(m) for m in hull_masks) + ']')
                                                 .replace('%VIEWS%', sq(checks.get('views', [])))
                                                 .replace('%VIEW_COMMANDS%', json.dumps(view_commands))
                                                 .replace('%FREECAM%', 'true' if checks.get('freecam', False) else 'false')
