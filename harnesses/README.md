@@ -84,8 +84,8 @@ Rules for agents:
   missing BSP now fails before any game files are touched. If TFO exits before
   level load, check [the startup blockers](docs/tfo.md#startup-blockers) and
   `python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" status`
-  before changing a fixture. Use that tool's `run` subcommand for the local,
-  reversible sentry-native 0.7.8 workaround.
+  before changing a fixture. The local sentry-native 0.7.8 workaround stays applied
+  (`apply` once, `revert` to undo); `tfo_harness.py` warns when it is missing.
 - A harness run is **runtime** verification only for what it checked. Traces
   passing doesn't prove lighting, materials or client rendering.
 

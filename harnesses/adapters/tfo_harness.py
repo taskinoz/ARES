@@ -784,6 +784,18 @@ def insert_console(command, pairs):
     return command
 
 
+def sentry_warning(game):
+    """Warn when Bin/sentry.dll is stock: the patch stays applied between runs, but a
+    TFORevive update can put the original back, and then TFO often crashes before the map."""
+    import tfo_sentry_patch
+    state = tfo_sentry_patch.state(Path(game) / 'Bin' / 'sentry.dll')
+    if state != 'patched':
+        print(f'warning: sentry.dll is {state}, not patched; TFO may crash before the map loads. '
+              f'Apply it with: python harnesses/adapters/tfo_sentry_patch.py --game "{game}" apply',
+              file=sys.stderr)
+    return state
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--game', type=Path, required=True)
@@ -808,6 +820,7 @@ def main():
         p.error('--attempts and --timeout must be positive')
     if not re.fullmatch(r'[A-Za-z0-9_]+', args.map):
         raise SystemExit('invalid map name')
+    sentry_warning(args.game)
     try:
         return run(args)
     except Exception as error:  # report.json in the usual place, whatever failed

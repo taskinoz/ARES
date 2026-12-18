@@ -151,16 +151,19 @@ tracks it in [bugs#59](https://github.com/TFORevive/bugs/issues/59).
 binary workaround. It verifies the installed hash, writes the original to
 `<ARES>/.local/respawn/tfo-crash-patch/sentry-original-backup.dll`, replaces
 the `DllMain` prologue at file offset `0x7c00` / RVA `0x8800` with
-`b8 01 00 00 00 c3` (`mov eax, 1; ret`), and restores the DLL after `run`.
+`b8 01 00 00 00 c3` (`mov eax, 1; ret`). On the maintainer's machine the patch
+stays applied: apply it once, and `revert` puts the stock DLL back when needed. `run`
+applies it for one command and restores whatever state it found. `tfo_harness.py`
+warns when the DLL is not patched (a TFORevive update can put the stock one back).
 Patched SHA-256:
 `f93c0d4be3ee78509f043bedecd3d58eed66492357194e1043434db74f813bf1`.
 
 ```powershell
 python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" status
-python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" apply
-python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" revert
+python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" apply   # once; it stays
+python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" revert  # back to stock
 python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" run -- `
-    python harnesses/adapters/tfo_harness.py --game "D:/Games/Titanfall Online" ...
+    python harnesses/adapters/tfo_harness.py --game "D:/Games/Titanfall Online" ...  # one-off, on a stock install
 ```
 
 Controlled A/B on the same compiler and replay BSP
@@ -188,8 +191,8 @@ TFORevive fix or a substitute for sentry-native 0.8.4+. It disables per-thread
 stack guarantees, so crash reporting on tiny-stack threads is not guaranteed.
 One driver, one GPU and a small number of sessions were tested. It does not
 cover physics launch breadth, `sprp v12` package loads, image comparisons or
-release deployment. The installed DLL is restored to stock after each `run`;
-verify with `status` before and after a batch. Synthetic patch tests live in
+release deployment. Check `status` after a TFORevive update; `revert` restores the
+stock DLL from the backup. Synthetic patch tests live in
 [`test_tfo_sentry_patch.py`](../adapters/test_tfo_sentry_patch.py).
 
 ## View capture validation
@@ -505,5 +508,5 @@ except pairs listed in `optional`, and fails actors that are dead or above
 `ground`. `expect: "none"` (a graph without flight bits) fails any lookup that
 finds a node. To judge a generated graph, run the same checks on the graph
 TFORevive builds (`+ai_ainRebuildOnMapStart 1`) and compare the `SELECT` lines.
-Wrap runs in `tfo_sentry_patch.py run`: without it, TFO often crashes before
-the map loads (see [Startup blockers](#startup-blockers)).
+Keep `sentry.dll` patched (`tfo_sentry_patch.py apply`): without it, TFO often crashes
+before the map loads (see [Startup blockers](#startup-blockers)).
