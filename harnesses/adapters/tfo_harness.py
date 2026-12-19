@@ -22,6 +22,7 @@ checks.json: {"traces": [[x, y, z, ex, ey, ez], ...],
               "drop_models": ["models/containers/barrel.mdl", ...],
               "drop_wait": 8,
               "drop_samples": true,
+              "entity_snapshot": 71319601,
               "expect": {"trace_z": [[0, 63.9, 64.1]],
                          "drop_z": [[0, 65, 66]]}}
 Optional expectations give [check index, minimum Z, maximum Z]; failures make
@@ -31,6 +32,9 @@ the selected model's physics and appearance. Omit them for the legacy rocket
 physics probe. drop_wait is the positive observation duration in seconds
 (default 4), per object for sequential drops or shared for simultaneous drops.
 drop_samples logs every simultaneous drop's position each 0.2 seconds.
+entity_snapshot (a trace mask) logs an ENT line for every entity with a model as
+it stands in game: class, model, name, origin, angles, bounds, parent, and
+whether a line down through its centre under that mask stops on it.
 """
 import argparse
 import ctypes
@@ -332,11 +336,72 @@ function ARES_LogDrop( i, prop )
 		ARES_Log( "DROP " + i + " z=gone" )
 }
 
+::ARES_Snapshot <- %ENTITY_SNAPSHOT%
+::ARES_SnapshotClasses <- [ "prop_physics", "prop_physics_multiplayer", "prop_dynamic", "prop_dynamic_override",
+	"script_mover", "func_brush", "func_door", "func_door_rotating", "func_movelinear", "func_rotating",
+	"npc_turret_mega", "npc_turret_mega_bb", "npc_turret_sentry", "prop_control_panel", "prop_bigbrother_panel",
+	"prop_exfil_panel", "info_hardpoint", "npc_marvin", "npc_titan", "npc_dropship", "prop_door" ]
+
+// One line per entity with a model: where it is in game, how big, and whether a line
+// down through its centre under the snapshot mask stops on the entity itself.
+function ARES_SnapshotOne( e, player )
+{
+	local model = ""
+	try { model = e.GetModelName() } catch ( x ) {}
+	if ( model == null || model == "" )
+		return
+	local s = "ENT class=" + e.GetClassname() + " model=" + model
+	try { s += " name=" + e.GetName() } catch ( x ) {}
+	try { s += " origin=" + e.GetOrigin().x + "," + e.GetOrigin().y + "," + e.GetOrigin().z } catch ( x ) {}
+	try { s += " angles=" + e.GetAngles().x + "," + e.GetAngles().y + "," + e.GetAngles().z } catch ( x ) {}
+	try
+	{
+		local lo = e.GetBoundingMins(), hi = e.GetBoundingMaxs()
+		s += " mins=" + lo.x + "," + lo.y + "," + lo.z + " maxs=" + hi.x + "," + hi.y + "," + hi.z
+		local c = e.GetOrigin() + ( lo + hi ) * 0.5
+		local top = Vector( c.x, c.y, e.GetOrigin().z + hi.z + 8 ), bottom = Vector( c.x, c.y, e.GetOrigin().z + lo.z - 8 )
+		local r = TraceLine( top, bottom, player, ARES_Snapshot, TRACE_COLLISION_GROUP_NONE )
+		s += " blocks=" + ( r.hitEnt == e ) + " hit=" + ( r.hitEnt == null ? "null" : r.hitEnt.GetClassname() ) + " fraction=" + r.fraction
+	}
+	catch ( x ) { s += " error=" + x }
+	try { s += " parent=" + ( e.GetParent() == null ? "none" : e.GetParent().GetClassname() ) } catch ( x ) {}
+	ARES_Log( s )
+}
+
+function ARES_RunSnapshot( player )
+{
+	if ( ARES_Snapshot == null )
+		return
+	try { ARES_Log( "CVAR sv_pushaway_clientside_size=" + GetConVarFloat( "sv_pushaway_clientside_size" ) ) } catch ( x ) {}
+	local count = 0
+	try
+	{
+		local e = Entities.First()
+		while ( e != null )
+		{
+			ARES_SnapshotOne( e, player )
+			count++
+			e = Entities.Next( e )
+		}
+		ARES_Log( "SNAPSHOT walk=all entities=" + count )
+		return
+	}
+	catch ( x ) { ARES_Log( "SNAPSHOT walk=failed " + x ) }
+	foreach ( cls in ARES_SnapshotClasses )
+		foreach ( e in GetEntArrayByClass_Expensive( cls ) )
+		{
+			ARES_SnapshotOne( e, player )
+			count++
+		}
+	ARES_Log( "SNAPSHOT walk=classes entities=" + count )
+}
+
 function ARES_Run( player )
 {
 	player.EndSignal( "OnDestroy" )
 	wait 3
 	ARES_Log( "BEGIN" )
+	ARES_RunSnapshot( player )
 	%MODE_SCRIPT%
 	%SPAWN_SCRIPT%
 	ARES_RunCapture(player)
@@ -698,6 +763,9 @@ def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_h
         raise ValueError('traces must be a list')
     trace_masks = validate_masks(checks.get('trace_masks', []), len(traces), 'trace_masks')
     hull_masks = validate_masks(checks.get('hull_masks', []), len(hulls), 'hull_masks')
+    snapshot = checks.get('entity_snapshot')
+    if snapshot is not None and (type(snapshot) is not int or not 0 <= snapshot < 2 ** 32):
+        raise ValueError('entity_snapshot must be a trace mask (an int) or absent')
     models = checks.get('drop_models', [])
     if (not isinstance(models, list) or (models and len(models) != len(checks.get('drops', []))) or
             any(not isinstance(name, str) or not re.fullmatch(r'models/[A-Za-z0-9_/-]+\.mdl', name) or
@@ -769,6 +837,7 @@ def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_h
                                                 .replace('%DROP_SEQUENTIAL%', 'true' if checks.get('drop_sequential', False) else 'false')
                                                 .replace('%DROP_MODELS%', json.dumps(models))
                                                 .replace('%DROP_WAIT%', str(float(drop_wait)))
+                                                .replace('%ENTITY_SNAPSHOT%', 'null' if snapshot is None else mask_token(snapshot))
                                                 .replace('%DROP_SAMPLES%', 'true' if checks.get('drop_samples', False) is True else 'false'))
     (mod/'mod.json').write_text(json.dumps({'Name': MOD, 'Description': 'ARES TF1 map harness', 'Authors': ['ARES'],
                                             'Version': '0.1.0', 'LoadPriority': 50, 'RequiredOnClient': True}, indent=1))
