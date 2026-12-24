@@ -34,6 +34,7 @@ The [shared format](../README.md#shared-checks-format), plus physics drops:
 | `drop_models` | One `models/...mdl` per drop (default: rocket physics with grenade appearance) |
 | `drop_wait` | Seconds before sampling (default 4) |
 | `drop_sequential` | Test one prop at a time, destroying each after sampling |
+| `drop_velocities`, `drop_angles` | Start velocity (a throw) and pitch, yaw, roll for each drop |
 | `drop_samples` | Log all props' positions every 0.2 s |
 | `view_commands` | Console commands before views, e.g. `["thirdperson"]` |
 | `expect.drop_z` | `[[index, min, max]]` expected resting heights |

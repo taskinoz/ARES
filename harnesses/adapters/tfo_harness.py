@@ -31,7 +31,8 @@ Optional drop_models must match drops and use models/... .mdl paths; they use
 the selected model's physics and appearance. Omit them for the legacy rocket
 physics probe. drop_wait is the positive observation duration in seconds
 (default 4), per object for sequential drops or shared for simultaneous drops.
-drop_samples logs every simultaneous drop's position each 0.2 seconds.
+drop_velocities and drop_angles give a start velocity (a throw) and pitch, yaw,
+roll for each drop. drop_samples logs every simultaneous drop's position each 0.2 seconds.
 entity_snapshot (a trace mask) logs an ENT line for every entity with a model as
 it stands in game: class, model, name, origin, angles, bounds, parent, and
 whether a line down through its centre under that mask stops on it.
@@ -310,6 +311,8 @@ SCRIPT = r'''
 ::ARES_Drops <- %DROPS%
 ::ARES_DropSequential <- %DROP_SEQUENTIAL%
 ::ARES_DropModels <- %DROP_MODELS%
+::ARES_DropVelocities <- %DROP_VELOCITIES%
+::ARES_DropAngles <- %DROP_ANGLES%
 ::ARES_DropWait <- %DROP_WAIT%
 ::ARES_DropSamples <- %DROP_SAMPLES%
 
@@ -434,7 +437,10 @@ function ARES_Run( player )
 		prop.kv.model = ARES_DropModels.len() ? ARES_DropModels[i] : "models/weapons/bullets/projectile_rocket.mdl"
 		prop.kv.minhealthdmg = 9999
 		prop.SetOrigin( Vector( d[0], d[1], d[2] ) )
+		if ( ARES_DropAngles.len() ) prop.SetAngles( Vector( ARES_DropAngles[i][0], ARES_DropAngles[i][1], ARES_DropAngles[i][2] ) )
 		DispatchSpawn( prop, false )
+		// After the spawn, once the VPhysics object exists.
+		if ( ARES_DropVelocities.len() ) prop.SetVelocity( Vector( ARES_DropVelocities[i][0], ARES_DropVelocities[i][1], ARES_DropVelocities[i][2] ) )
 		if ( !ARES_DropModels.len() ) prop.SetModel( "models/weapons/grenades/m20_f_grenade.mdl" )
 		dropped.append( prop )
 		if ( ARES_DropSequential )
@@ -771,6 +777,12 @@ def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_h
             any(not isinstance(name, str) or not re.fullmatch(r'models/[A-Za-z0-9_/-]+\.mdl', name) or
                 '..' in name.split('/') for name in models)):
         raise ValueError('drop_models must match drops and contain model paths')
+    for key in ('drop_velocities', 'drop_angles'):
+        rows = checks.get(key, [])
+        if (not isinstance(rows, list) or (rows and len(rows) != len(checks.get('drops', []))) or
+                any(not isinstance(row, list) or len(row) != 3 or
+                    any(type(v) not in (int, float) or not math.isfinite(v) for v in row) for row in rows)):
+            raise ValueError(f'{key} must give three finite numbers for each drop')
     drop_wait = checks.get('drop_wait', 4)
     if type(drop_wait) not in (int, float) or not math.isfinite(drop_wait) or drop_wait <= 0:
         raise ValueError('drop_wait must be a positive finite duration')
@@ -836,6 +848,8 @@ def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_h
                                                 .replace('%DROPS%', sq(checks.get('drops', [])))
                                                 .replace('%DROP_SEQUENTIAL%', 'true' if checks.get('drop_sequential', False) else 'false')
                                                 .replace('%DROP_MODELS%', json.dumps(models))
+                                                .replace('%DROP_VELOCITIES%', sq(checks.get('drop_velocities', [])))
+                                                .replace('%DROP_ANGLES%', sq(checks.get('drop_angles', [])))
                                                 .replace('%DROP_WAIT%', str(float(drop_wait)))
                                                 .replace('%ENTITY_SNAPSHOT%', 'null' if snapshot is None else mask_token(snapshot))
                                                 .replace('%DROP_SAMPLES%', 'true' if checks.get('drop_samples', False) is True else 'false'))

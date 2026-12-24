@@ -288,6 +288,8 @@ class TfoHarnessTests(unittest.TestCase):
         with process_directory() as folder:
             root = Path(folder)
             invalid = ({'drop_models':['models/a.mdl']},
+                       {'drops':[[0,0,0]],'drop_velocities':[[1,2]]},
+                       {'drops':[[0,0,0]],'drop_angles':[[0,0,0],[0,0,0]]},
                        {'drops':[[0,0,0]],'drop_models':['models/../secret.mdl']},
                        {'drops':[[0,0,0]],'drop_models':['models/a.mdl"; quit']},
                        {'drop_wait':0},{'drop_wait':float('nan')},{'drop_wait':True})
