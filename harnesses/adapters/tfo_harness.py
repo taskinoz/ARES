@@ -765,6 +765,7 @@ MODEL_EXTENSIONS = {'.mdl', '.vvd', '.vvc', '.vtx', '.phy', '.ani'}
 def material_tree(source):
     """(file, relative path) for every .vmt and .vtf under SOURCE/materials and,
     when SOURCE/models or SOURCE/shaders exists, every model file or .vcs under it.
+    SOURCE/resource/overviews/*.txt (the minimap) comes along as well.
 
     Retail materials and models load from Data/*.pkg; a package's own ones must
     be installed with the map (build_tf1_package.py ships them). Linked paths and
@@ -783,6 +784,11 @@ def material_tree(source):
         if (source / 'shaders').is_symlink() or not (source / 'shaders').is_dir():
             raise ValueError(f'linked material path: {source / "shaders"}')
         trees.append((source / 'shaders', {'.vcs'}))
+    overviews = source / 'resource' / 'overviews'  # the minimap's position and scale
+    if overviews.exists():
+        if overviews.is_symlink() or (source / 'resource').is_symlink() or not overviews.is_dir():
+            raise ValueError(f'linked material path: {overviews}')
+        trees.append((overviews, {'.txt'}))
     found = []
     for tree, allowed in trees:
         for folder, directories, files in os.walk(tree, followlinks=False):

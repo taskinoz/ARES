@@ -56,6 +56,9 @@ class MaterialTreeTests(unittest.TestCase):
             found = [r.as_posix() for _, r in material_tree(source)]
             self.assertEqual(found, ['materials/mrvn/crate.vmt', 'models/mrvn/crate.dx11.vtx',
                                      'models/mrvn/crate.mdl', 'models/mrvn/crate.vvd'])
+            (source / 'resource/overviews').mkdir(parents=True)
+            (source / 'resource/overviews/mp_x.txt').write_text('"mp_x" {}')
+            self.assertIn('resource/overviews/mp_x.txt', [r.as_posix() for _, r in material_tree(source)])
             (source / 'models/mrvn/crate.nut').write_text('script')
             with self.assertRaisesRegex(ValueError, 'unsupported material file'):
                 material_tree(source)
