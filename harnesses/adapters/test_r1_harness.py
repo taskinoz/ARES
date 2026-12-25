@@ -114,6 +114,9 @@ class R1HarnessTests(unittest.TestCase):
         staged = sorted(relative.as_posix() for _, relative in r1_harness.material_files(source))
         self.assertEqual(staged, ['materials/mrvn/crate.vmt', 'models/mrvn/crate.dx11.vtx', 'models/mrvn/crate.mdl',
                                   'models/mrvn/crate.phy', 'models/mrvn/crate.vvd'])
+        (source / 'shaders/fxc').mkdir(parents=True)
+        (source / 'shaders/fxc/a_ps40.vcs').write_bytes(b'x')
+        self.assertIn('shaders/fxc/a_ps40.vcs', [r.as_posix() for _, r in r1_harness.material_files(source)])
         (source / 'models/mrvn/run.nut').write_text('script')
         with self.assertRaisesRegex(ValueError, 'unsupported material file'):
             r1_harness.material_files(source)

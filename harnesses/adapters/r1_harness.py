@@ -193,7 +193,7 @@ def model_files(source, models):
 
 def material_files(source):
     """Stage an explicit materials/ tree and, when present, a models/ tree (a
-    package's custom models); never admit scripts or linked files."""
+    package's custom models) and a shaders/ tree; never admit scripts or linked files."""
     source = resolve_dir(source, 'material files')
     root = source / 'materials'
     if not root.is_dir() or linked(root):
@@ -204,6 +204,10 @@ def material_files(source):
         if linked(source / 'models') or not (source / 'models').is_dir():
             raise ValueError('linked material paths are not supported')
         trees.append((source / 'models', MODEL_EXTENSIONS))
+    if (source / 'shaders').exists():
+        if linked(source / 'shaders') or not (source / 'shaders').is_dir():
+            raise ValueError('linked material paths are not supported')
+        trees.append((source / 'shaders', {'.vcs'}))
     for tree, allowed in trees:
         for folder, directories, files in os.walk(tree, followlinks=False):
             parent = Path(folder)

@@ -108,6 +108,47 @@ def saved_enabled_mods(game: Path) -> bytes:
     return saved.read_bytes()
 
 
+SHADER_ROOT = 'Data/platform'
+SHADER_RECORD = 'Mods/ares-shaders.json'
+
+
+def remove_shaders(game):
+    """Delete the shader files and folders a run added, also one that was killed."""
+    record = game/SHADER_RECORD
+    if not record.is_file():
+        return
+    added = json.loads(record.read_text(encoding='utf-8'))
+    for name in added['files']:
+        (game/name).unlink(missing_ok=True)
+    for name in reversed(added['folders']):
+        try:
+            (game/name).rmdir()
+        except OSError:  # gone, or somebody else's file is in it
+            pass
+    record.unlink()
+
+
+def install_shaders(game, files):
+    """Copy (file, shaders/... path) pairs to Data/platform until remove_shaders.
+
+    TFO opens shaders under its PLATFORM path, and TFORevive adds mod folders to GAME
+    only, so a mod's own shaders/ is never read. An existing file is never replaced.
+    """
+    remove_shaders(game)
+    names = [f'{SHADER_ROOT}/{relative.as_posix()}' for _, relative in files]
+    for name in names:
+        if (game/name).exists():
+            raise ValueError(f'{game/name} exists; remove it first')
+    if not files:
+        return
+    folders = {parent.as_posix() for name in names for parent in Path(name).parents if parent.as_posix() != '.'}
+    folders = sorted(folder for folder in folders if not (game/folder).exists())
+    (game/SHADER_RECORD).write_text(json.dumps({'files': names, 'folders': folders}), encoding='utf-8')
+    for (source, _), name in zip(files, names):
+        (game/name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, game/name)
+
+
 def run_stopped(text):
     return any(marker in text for marker in ('[ARES] DONE', 'A CRASH HAS BEEN CAPTURED', 'SCRIPT ERROR'))
 
@@ -723,7 +764,7 @@ MODEL_EXTENSIONS = {'.mdl', '.vvd', '.vvc', '.vtx', '.phy', '.ani'}
 
 def material_tree(source):
     """(file, relative path) for every .vmt and .vtf under SOURCE/materials and,
-    when SOURCE/models exists, every model file under it.
+    when SOURCE/models or SOURCE/shaders exists, every model file or .vcs under it.
 
     Retail materials and models load from Data/*.pkg; a package's own ones must
     be installed with the map (build_tf1_package.py ships them). Linked paths and
@@ -738,6 +779,10 @@ def material_tree(source):
         if (source / 'models').is_symlink() or not (source / 'models').is_dir():
             raise ValueError(f'linked material path: {source / "models"}')
         trees.append((source / 'models', MODEL_EXTENSIONS))
+    if (source / 'shaders').exists():
+        if (source / 'shaders').is_symlink() or not (source / 'shaders').is_dir():
+            raise ValueError(f'linked material path: {source / "shaders"}')
+        trees.append((source / 'shaders', {'.vcs'}))
     found = []
     for tree, allowed in trees:
         for folder, directories, files in os.walk(tree, followlinks=False):
@@ -956,11 +1001,15 @@ def run(args):
     source = map_source(args.maps, args.map)
     if args.material_files:
         sound_options['materials'] = material_tree(args.material_files)
+    shaders = [item for item in sound_options.get('materials', []) if item[1].parts[0] == 'shaders']
+    if shaders:
+        sound_options['materials'] = [item for item in sound_options['materials'] if item not in shaders]
     enabled_backup = saved_enabled_mods(args.game)
     mod = write_mod(args.game, source, checks, capture_token, **sound_options)
     compatibility_path = mod/'compatibility.json'
     compatibility = json.loads(compatibility_path.read_text(encoding='utf-8')) if compatibility_path.is_file() else None
     try:
+        install_shaders(args.game, shaders)
         enabled = json.loads(enabled_backup)
         enabled[MOD] = True
         for name in args.enable:
@@ -1047,6 +1096,7 @@ def run(args):
             print(f'attempt {attempt + 1}: exited before loading the map, retrying', flush=True)
     finally:
         shutil.rmtree(mod, ignore_errors=True)
+        remove_shaders(args.game)
         enabled_path.write_bytes(enabled_backup)
         enabled_path.with_name('enabledmods.json.ares-backup').unlink(missing_ok=True)
     args.output.mkdir(parents=True, exist_ok=True)

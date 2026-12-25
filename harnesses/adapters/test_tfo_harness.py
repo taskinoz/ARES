@@ -61,6 +61,34 @@ class MaterialTreeTests(unittest.TestCase):
                 material_tree(source)
 
 
+class ShaderInstallTests(unittest.TestCase):
+    def test_shaders_go_to_the_platform_folder_and_are_removed(self):
+        from tfo_harness import install_shaders, material_tree, remove_shaders
+        with tempfile.TemporaryDirectory() as temp:
+            game, source = Path(temp) / 'game', Path(temp) / 'source'
+            (game / 'Mods').mkdir(parents=True)
+            (game / 'Data').mkdir()
+            (source / 'materials').mkdir(parents=True)
+            (source / 'materials/a.vmt').write_text('screenspace_general {}')
+            (source / 'shaders/fxc').mkdir(parents=True)
+            (source / 'shaders/fxc/a_ps40.vcs').write_bytes(b'x')
+            files = [item for item in material_tree(source) if item[1].parts[0] == 'shaders']
+            self.assertEqual(len(files), 1)
+            install_shaders(game, files)
+            target = game / 'Data/platform/shaders/fxc/a_ps40.vcs'
+            self.assertEqual(target.read_bytes(), b'x')
+            install_shaders(game, files)  # a killed run is cleaned up first
+            remove_shaders(game)
+            self.assertFalse((game / 'Data/platform').exists())
+            self.assertTrue((game / 'Data').is_dir())
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b'theirs')
+            with self.assertRaisesRegex(ValueError, 'exists'):
+                install_shaders(game, files)
+            remove_shaders(game)
+            self.assertEqual(target.read_bytes(), b'theirs')
+
+
 class TfoHarnessTests(unittest.TestCase):
     def test_map_source_accepts_maps_folder(self):
         with tempfile.TemporaryDirectory() as folder:
