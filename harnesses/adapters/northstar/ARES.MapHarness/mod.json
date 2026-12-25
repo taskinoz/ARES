@@ -9,6 +9,10 @@
       "DefaultValue": "0"
     },
     {
+      "Name": "ares_harness_server",
+      "DefaultValue": "1"
+    },
+    {
       "Name": "ares_harness_port",
       "DefaultValue": "39131"
     },

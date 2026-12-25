@@ -74,6 +74,7 @@ CORE_MODS = ('Northstar.Client', 'Northstar.Custom', 'Northstar.CustomServers')
 OWNER = '.ares-harness-owner'
 PROFILE_MARKER = '.ares-harness-profile'
 CONTEXTS = ('ui', 'client', 'server')
+MAX_HOLD = 25  # seconds the server VM's poll may wait for a job
 MAP_NAME = re.compile(r'[A-Za-z0-9_]+')
 MODE_NAME = re.compile(r'[A-Za-z0-9_]+')
 PROFILE_NAME = re.compile(r'[A-Za-z0-9_.-]+')
@@ -89,6 +90,7 @@ class Controller:
     def __init__(self):
         self.token = uuid.uuid4().hex
         self.jobs = {context: queue.Queue() for context in CONTEXTS}
+        self.polls = {context: 0 for context in CONTEXTS}
         self.states = {}
         self.acks = {}
         self.lock = threading.Lock()
@@ -124,11 +126,8 @@ class Controller:
                     return
                 if self.path.startswith('/poll/') and self.path[6:] in CONTEXTS:
                     context = self.path[6:]
-                    with controller.lock:
-                        controller.states[context] = body
-                    try:
-                        job = controller.jobs[context].get_nowait()
-                    except queue.Empty:
+                    job = controller.next_job(context, body)
+                    if job is None:
                         self.send_response(204)
                         self.end_headers()
                         return
@@ -155,6 +154,31 @@ class Controller:
     def stop(self):
         self.server.shutdown()
         self.server.server_close()
+
+    def next_job(self, context, body):
+        """The job for this poll, or None after the seconds it asks to be held for.
+
+        A newer poll ends an older one: the script VM behind that is gone after a map
+        change, and a job handed to it would be lost.
+        """
+        hold = body.pop('hold', 0)
+        hold = min(max(hold, 0), MAX_HOLD) if isinstance(hold, (int, float)) else 0
+        end = time.monotonic() + hold
+        with self.lock:
+            self.states[context] = body
+            self.polls[context] += 1
+            mine = self.polls[context]
+        while True:
+            with self.lock:
+                if self.polls[context] != mine:
+                    return None
+                try:
+                    return self.jobs[context].get_nowait()
+                except queue.Empty:
+                    pass
+            if time.monotonic() >= end:
+                return None
+            time.sleep(0.05)
 
     def state(self, context):
         with self.lock:

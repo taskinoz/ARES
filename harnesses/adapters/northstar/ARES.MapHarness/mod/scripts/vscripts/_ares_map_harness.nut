@@ -118,6 +118,9 @@ void function MTH_Start()
     SetConVarBool( "ns_auth_allow_insecure", true )
     SetConVarBool( "ns_report_server_to_masterserver", false )
     SetConVarBool( "ns_report_sp_server_to_masterserver", false )
+    // For runs that only read the log: leave the server's script VM alone.
+    if ( !GetConVarBool( "ares_harness_server" ) )
+        return
 #endif
     file.generation = GetConVarString( "ares_harness_generation" )
     printl( "[ARES.MapHarness] ready " + MTH_Context() )
@@ -132,7 +135,19 @@ void function MTH_Poll()
         if ( !file.busy )
         {
             file.busy = true
-            HttpRequest r = MTH_Request( "/poll/" + MTH_Context(), MTH_State() )
+            table state = MTH_State()
+#if SERVER
+            // Northstar leaves one slot on the script VM's stack for every HTTP answer
+            // (ProcessMessageBuffer calls the handler and never pops it). Four a second,
+            // and even one a second, broke matches: "Network var ... was not registered",
+            // comparisons between unrelated values, a crash. So the harness holds this
+            // request until it has a command, and an idle server gets three a minute.
+            state.hold <- 20
+#endif
+            HttpRequest r = MTH_Request( "/poll/" + MTH_Context(), state )
+#if SERVER
+            r.timeout = 30
+#endif
             if ( !NSHttpRequest( r, MTH_Response, MTH_Failure ) )
                 file.busy = false
         }
