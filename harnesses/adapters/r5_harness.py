@@ -301,6 +301,18 @@ class Harness:
             entries = [e for e in self.events if e['sequence'] > start]
         return dict(acknowledged=False, events=entries, state=self.status())
 
+    def leave_level(self, timeout=15):
+        """Disconnect and wait until the host game has shut down."""
+        start = getattr(self, 'sequence', 0)
+        self.console.command('disconnect')
+        deadline = time.monotonic() + timeout
+        with self.condition:
+            while time.monotonic() < deadline:
+                if any(e['sequence'] > start and 'Shutdown host game' in e['text'] for e in self.events):
+                    break
+                self.condition.wait(.2)
+        time.sleep(2)
+
     def load(self, map, playlist, gamemode=None, timeout=45):
         map, playlist = identifier(map), identifier(playlist)
         if gamemode is None:
@@ -309,6 +321,9 @@ class Harness:
         if not self.console:
             raise ConnectionError('Boot the harness first')
         active_playlist = 'ares_harness_run'
+        # A client that is in a level ignores launchplaylist, map and changelevel, without a message.
+        if getattr(self, 'mode', None) == 'client' and self.last_load:
+            self.leave_level()
         self.last_load = dict(map=map, playlist=playlist, active_playlist=active_playlist, requested_gamemode=gamemode,
                               state='loading', started=time.time())
         start_sequence = getattr(self, 'sequence', 0)

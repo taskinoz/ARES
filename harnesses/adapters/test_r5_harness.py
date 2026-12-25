@@ -6,6 +6,7 @@ import struct
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from r5_harness import (Harness, MAX_FRAME, Netconsole, decode_message,
                         encode_request, identifier, make_playlist, receive_frame)
@@ -40,6 +41,39 @@ class HarnessTests(unittest.TestCase):
         finally:
             sender.close()
             receiver.close()
+
+    def test_client_leaves_its_level_before_loading_another(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game = Path(folder)
+            (game / 'platform').mkdir()
+            harness = Harness.__new__(Harness)
+            harness.condition, harness.events, harness.game = threading.Condition(), [], game
+            harness.playlist_base, harness.playlist_name = '', 'p.txt'
+            harness.sequence, harness.mode = 0, 'client'
+            sent = []
+
+            class Console:
+                error = None
+
+                def command(self, text):
+                    sent.append(text)
+                    if text == 'disconnect':
+                        harness.sequence += 1
+                        harness.events.append(dict(sequence=harness.sequence, text='CHostState::FrameUpdate: Shutdown host game'))
+            harness.console = Console()
+            harness.process = type('P', (), {'poll': lambda self: 0})()
+            harness.status = lambda: dict(crash=None)
+            with mock.patch('r5_harness.make_playlist', return_value=''), mock.patch('r5_harness.time.sleep'):
+                harness.last_load = None
+                harness.load('mp_a', 'p', 'tdm')
+                self.assertNotIn('disconnect', sent)
+                del sent[:]
+                harness.load('mp_b', 'p', 'tdm')
+                self.assertEqual(sent[0], 'disconnect')
+                harness.mode = 'dedicated'
+                del sent[:]
+                harness.load('mp_c', 'p', 'tdm')
+                self.assertNotIn('disconnect', sent)
 
     def test_rejects_malformed_wire_data(self):
         for data in (b'\x00', b'\x22\x10x', b'\x08'+b'\xff'*10+b'\x01', b'\x0d\x00'):
