@@ -93,6 +93,21 @@ def target_map_loaded(text, map_name):
                           r'\s+\(error:\s*false\)', text))
 
 
+def saved_enabled_mods(game: Path) -> bytes:
+    """The user's enabledmods.json, kept on disk while a run changes it.
+
+    A run that was killed leaves its copy behind; that copy is the user's file, not the
+    one the run edited.
+    """
+    enabled, saved = game/'Mods/enabledmods.json', game/'Mods/enabledmods.json.ares-backup'
+    if saved.is_file():
+        enabled.write_bytes(saved.read_bytes())
+        print('restored enabledmods.json from a run that was stopped before it could clean up', flush=True)
+    else:
+        saved.write_bytes(enabled.read_bytes())
+    return saved.read_bytes()
+
+
 def run_stopped(text):
     return any(marker in text for marker in ('[ARES] DONE', 'A CRASH HAS BEEN CAPTURED', 'SCRIPT ERROR'))
 
@@ -930,7 +945,6 @@ def run(args):
     validate_triggers(checks.get('triggers', []))
     height_expectations(checks.get('expect', {}))  # reject malformed expectations before installing the mod
     enabled_path = args.game/'Mods/enabledmods.json'
-    enabled_backup = enabled_path.read_bytes()
     log = args.game/'Logs/tforevive.log'
     capture_token = 'ares_' + uuid.uuid4().hex
     capture_methods = {}
@@ -942,6 +956,7 @@ def run(args):
     source = map_source(args.maps, args.map)
     if args.material_files:
         sound_options['materials'] = material_tree(args.material_files)
+    enabled_backup = saved_enabled_mods(args.game)
     mod = write_mod(args.game, source, checks, capture_token, **sound_options)
     compatibility_path = mod/'compatibility.json'
     compatibility = json.loads(compatibility_path.read_text(encoding='utf-8')) if compatibility_path.is_file() else None
@@ -1033,6 +1048,7 @@ def run(args):
     finally:
         shutil.rmtree(mod, ignore_errors=True)
         enabled_path.write_bytes(enabled_backup)
+        enabled_path.with_name('enabledmods.json.ares-backup').unlink(missing_ok=True)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output/'tforevive.log').write_text(text, encoding='utf-8')
     new_shots, shot_errors = screenshot_results(args.output, len(checks.get('views', [])), captured)

@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tfo_harness import SCRIPT, MOD, main, CrashHandlers, game_crashed, target_map_loaded, target_map_started, write_mod, expectation_errors, height_expectations, screenshot_results, view_errors, map_source
+from tfo_harness import SCRIPT, MOD, main, saved_enabled_mods, CrashHandlers, game_crashed, target_map_loaded, target_map_started, write_mod, expectation_errors, height_expectations, screenshot_results, view_errors, map_source
 
 
 @contextmanager
@@ -401,6 +401,17 @@ class TfoHarnessTests(unittest.TestCase):
                 process.wait(timeout=5)
             finally:
                 close_process(process)
+
+    def test_a_killed_run_gives_back_the_users_mod_list(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game = Path(folder)
+            (game/'Mods').mkdir()
+            enabled = game/'Mods/enabledmods.json'
+            enabled.write_bytes(b'{"Mine": false}')
+            self.assertEqual(saved_enabled_mods(game), b'{"Mine": false}')
+            enabled.write_bytes(b'{"Mine": true, "ARES.TF1Harness": true}')  # then the run is killed
+            self.assertEqual(saved_enabled_mods(game), b'{"Mine": false}')
+            self.assertEqual(enabled.read_bytes(), b'{"Mine": false}')
 
 
 if __name__ == '__main__':
