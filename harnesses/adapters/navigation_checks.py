@@ -1,4 +1,9 @@
-"""Sampled native grunt/atlas routing; not general AI, combat or navigation parity.
+"""Sampled native grunt/spectre/atlas routing; combat is in combat_checks.py.
+
+`obstacle` ({"model", "from", "to", "seconds", "after"}) slides a solid prop from one place to
+another on the first leg, starting after that many samples. `hold`: false asks only that
+each leg reaches its goal, and ends the leg there: TFO's own AI wanders off after about ten
+seconds, on retail graphs too.
 
 Copyright (C) 2026 MRVN-Radiant contributors. GPL-2.0-or-later.
 """
@@ -13,7 +18,7 @@ def validate_navigation(probe):
     if probe is None:
         return None
     if not isinstance(probe, dict) or set(probe) - {
-            'start', 'goal', 'nodes', 'samples', 'wait', 'radius', 'floor_z', 'forbidden_box', 'round_trips', 'actor'}:
+            'start', 'goal', 'nodes', 'samples', 'wait', 'radius', 'floor_z', 'forbidden_box', 'round_trips', 'actor', 'obstacle', 'hold'}:
         raise ValueError('unsupported navigation_probe fields')
     def xyz(value):
         return (isinstance(value, list) and len(value) == 3 and
@@ -31,8 +36,18 @@ def validate_navigation(probe):
         value = probe.get(key, default)
         if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
             raise ValueError(f'navigation {key} outside bounds')
-    if probe.get('actor', 'grunt') not in ('grunt', 'atlas'):
-        raise ValueError('navigation actor must be grunt or atlas')
+    if probe.get('actor', 'grunt') not in ('grunt', 'spectre', 'atlas'):
+        raise ValueError('navigation actor must be grunt, spectre or atlas')
+    if type(probe.get('hold', True)) is not bool:
+        raise ValueError('navigation hold must be true or false')
+    if 'obstacle' in probe:
+        o = probe['obstacle']
+        if (not isinstance(o, dict) or set(o) != {'model', 'from', 'to', 'seconds', 'after'} or
+                not isinstance(o['model'], str) or not re.fullmatch(r'models/[a-z0-9_/]+\.mdl', o['model']) or
+                not xyz(o['from']) or not xyz(o['to']) or
+                type(o['seconds']) not in (int, float) or not .1 <= o['seconds'] <= 30 or
+                type(o['after']) is not int or not 0 <= o['after'] < probe.get('samples', 12)):
+            raise ValueError('navigation obstacle needs model, from, to, seconds and after')
     trips = probe.get('round_trips', 0)
     if type(trips) is not int or not 0 <= trips <= 3:
         raise ValueError('navigation round_trips must be an integer from 0 to 3')
@@ -53,6 +68,8 @@ def navigation_script(probe, runtime='r1'):
         raise ValueError('unsupported navigation runtime')
     actor = probe.get('actor', 'grunt')
     spawn = 'npc=SpawnGrunt(player.GetTeam(),"ares_navigation",start,Vector(0,0,0),false,"mp_weapon_rspn101")'
+    if actor == 'spectre':
+        spawn = 'npc=SpawnSpectre(player.GetTeam(),"ares_navigation",start,Vector(0,0,0))'
     if actor == 'atlas':
         spawn = ('local template=CreateSpawnNPCTitanTemplate(player.GetTeam(),"' + SETTINGS[runtime] + '")\n'
                  '  template.origin=start\n  template.angles=Vector(0,0,0)\n'
@@ -60,11 +77,20 @@ def navigation_script(probe, runtime='r1'):
                  '  npc=SpawnNPCTitan(template)\n'
                  '  ARES_NavigationEvents.append("NAVIGATION ACTOR atlas titan="+npc.IsTitan()+" mins="+npc.GetBoundingMins()+" maxs="+npc.GetBoundingMaxs())')
     config = [probe['start'], probe['goal'], probe.get('samples', 12), probe.get('wait', 1), probe.get('radius', 24), probe.get('round_trips', 0)]
-    return r'''
+    obstacle = probe.get('obstacle')
+    slide = precache = ''
+    if obstacle:
+        vector = lambda v: 'Vector(%s)' % ','.join(str(float(x)) for x in v)
+        precache = f'PrecacheModel("{obstacle["model"]}")\n'
+        slide = (f'if(leg==0 && i=={obstacle["after"]}) {{ local mover=CreateScriptMover(null,{vector(obstacle["from"])},Vector(0,0,0)); '
+                 f'block=CreatePropDynamic("{obstacle["model"]}",{vector(obstacle["from"])},Vector(0,0,0),6); block.SetParent(mover); '
+                 f'mover.MoveTo({vector(obstacle["to"])},{float(obstacle["seconds"])}) }}')
+    return precache + r'''
 ::ARES_NavigationEvents <- []
 ::ARES_NavigationDone <- false
 function ARES_RunNavigation(player) {
  local npc=null
+ local block=null
  try {
   local ready=false
   for(local i=0;i<90;i++) {
@@ -90,15 +116,18 @@ function ARES_RunNavigation(player) {
    ARES_NavigationEvents.append(prefix+"START valid="+IsValid(npc)+" alive="+IsAlive(npc)+" origin="+npc.GetOrigin())
    thread SendAIToAssaultPoint(npc,target,%ANGLES%,config[4])
    for(local i=0;i<config[2];i++) {
+    %SLIDE%
     wait config[3]
     ARES_NavigationEvents.append(prefix+"SAMPLE "+i+" valid="+IsValid(npc)+" alive="+IsAlive(npc)+" origin="+npc.GetOrigin())
+    if(block!=null) ARES_NavigationEvents.append("OBSTACLE leg="+leg+" sample="+i+" origin="+block.GetOrigin()+" mins="+block.GetBoundingMins()+" maxs="+block.GetBoundingMaxs()+" distance="+Distance(block.GetOrigin(),npc.GetOrigin()))
+    %ARRIVED%
    }
   }
  } catch(e) { ARES_NavigationEvents.append("NAVIGATION ERROR "+e) }
  if(IsValid(npc)) npc.Destroy()
  ::ARES_NavigationDone=true
 }
-'''.replace('%CONFIG%', json.dumps(config, allow_nan=False)).replace('%SPAWN%', spawn).replace('%HULL%', 'HULL_TITAN' if actor == 'atlas' else 'HULL_HUMAN').replace('%ANGLES%', 'null' if actor == 'atlas' else 'Vector(0,0,0)')
+'''.replace('%SLIDE%', slide).replace('%ARRIVED%', '' if probe.get('hold', True) else 'if(Distance(npc.GetOrigin(),target)<=config[4]) break').replace('%CONFIG%', json.dumps(config, allow_nan=False)).replace('%SPAWN%', spawn).replace('%HULL%', 'HULL_TITAN' if actor == 'atlas' else 'HULL_HUMAN').replace('%ANGLES%', 'null' if actor == 'atlas' else 'Vector(0,0,0)')
 
 
 def navigation_errors(events, probe):
@@ -107,7 +136,9 @@ def navigation_errors(events, probe):
     errors = []
     rows = [e for e in events if e.startswith('NAVIGATION ')]
     samples = probe.get('samples', 12)
-    if len(rows) != 1 + int(probe.get('actor') == 'atlas') + max(1, probe.get('round_trips', 0) * 2) * (samples + 1):
+    hold = probe.get('hold', True)
+    most = 1 + int(probe.get('actor') == 'atlas') + max(1, probe.get('round_trips', 0) * 2) * (samples + 1)
+    if len(rows) > most or hold and len(rows) != most or any(e.startswith('NAVIGATION ERROR') for e in rows):
         errors.append('NAVIGATION: unexpected, missing or duplicate events')
     context = [e for e in rows if e.startswith('NAVIGATION CONTEXT ')]
     match = re.fullmatch(r'NAVIGATION CONTEXT nodes=(\d+) neighbors=(\d+)', context[0]) if len(context) == 1 else None
@@ -126,6 +157,11 @@ def navigation_errors(events, probe):
             bounds_bottom = mins[2]
         except ValueError:
             errors.append('NAVIGATION: missing, duplicate or invalid native atlas type/bounds')
+    if 'obstacle' in probe:
+        rows_o = [re.search(r'origin=\(vector : \(([^)]+)\)\)', e) for e in events if e.startswith('OBSTACLE ')]
+        ends = [[float(v) for v in m[1].split(',')] for m in rows_o if m]
+        if not ends or math.dist(ends[-1], probe['obstacle']['to']) > 2:
+            errors.append('NAVIGATION: the obstacle did not reach its place')
     legs = max(1, probe.get('round_trips', 0) * 2)
     for leg in range(legs):
         positions = []
@@ -135,6 +171,8 @@ def navigation_errors(events, probe):
         for label in ['START'] + [f'SAMPLE {i}' for i in range(samples)]:
             prefix = f'NAVIGATION {scope}{label} '
             found = [e[len(prefix):] for e in rows if e.startswith(prefix)]
+            if not found and not hold and positions and math.dist(positions[-1], target) <= probe.get('radius', 24):
+                continue    # the leg ended where it arrived
             match = re.fullmatch(r'valid=true alive=true origin=\(vector : \(([^)]+)\)\)', found[0]) if len(found) == 1 else None
             try:
                 xyz = [float(v.strip()) for v in match[1].split(',')] if match else []
@@ -142,14 +180,17 @@ def navigation_errors(events, probe):
                     raise ValueError()
                 if 'floor_z' in probe and abs(xyz[2] + bounds_bottom - probe['floor_z']) > 2:
                     raise ValueError()
-                if label == 'START' and math.dist(xyz, expected_start) > (2 if leg == 0 else probe.get('radius', 24)):
+                if label == 'START' and hold and math.dist(xyz, expected_start) > (2 if leg == 0 else probe.get('radius', 24)):
                     raise ValueError()
                 if 'forbidden_box' in probe and all(a <= v <= b for a, v, b in zip(probe['forbidden_box'][0], xyz, probe['forbidden_box'][1])):
                     raise ValueError()
                 positions.append(xyz)
             except ValueError:
                 errors.append(f'NAVIGATION {scope}{label}: missing, duplicate, dead or invalid sampled pose')
-        if len(positions) == samples + 1:
+        if not hold:
+            if not positions or min(math.dist(p, target) for p in positions) > probe.get('radius', 24):
+                errors.append(f'NAVIGATION {scope}never reached the goal')
+        elif len(positions) == samples + 1:
             if any(math.dist(p, target) > probe.get('radius', 24) for p in positions[-2:]):
                 errors.append(f'NAVIGATION {scope}final two samples did not reach/hold goal')
     return errors

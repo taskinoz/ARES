@@ -25,6 +25,32 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(navigation_errors([], None), [])
         self.assertEqual(navigation_script(None), '')
 
+    def test_spectre_and_obstacle(self):
+        block = {'model': 'models/a/b.mdl', 'from': [0, 0, 500], 'to': [0, 0, 0], 'seconds': 1, 'after': 1}
+        probe = dict(PROBE, actor='spectre', obstacle=block)
+        self.assertIn('SpawnSpectre', navigation_script(probe, 'tfo'))
+        self.assertIn('PrecacheModel("models/a/b.mdl")', navigation_script(probe, 'tfo'))
+        self.assertNotIn('%SLIDE%', navigation_script(PROBE))
+        at = 'OBSTACLE leg=0 sample=4 origin=(vector : (0, 0, 0)) mins= maxs= distance=9'
+        self.assertEqual(navigation_errors(events() + [at], probe), [])
+        self.assertTrue(navigation_errors(events(), probe))
+        for change in ({'model': 'x'}, {'after': 99}, {'seconds': 0}, {'extra': 1}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_navigation(dict(PROBE, obstacle=dict(block, **change)))
+
+    def test_reaching_without_holding(self):
+        rows = events()
+        rows[-1] = rows[-1].replace('400, 0,', '-300, 0,')
+        self.assertTrue(navigation_errors(rows, PROBE))
+        self.assertEqual(navigation_errors(rows, dict(PROBE, hold=False)), [])
+        rows[-2] = rows[-2].replace('400, 0,', '300, 0,')
+        self.assertTrue(navigation_errors(rows, dict(PROBE, hold=False)))
+        self.assertEqual(navigation_errors(events()[:-1], dict(PROBE, hold=False)), [])   # ended on arrival
+        self.assertTrue(navigation_errors(events()[:-2], dict(PROBE, hold=False)))
+        self.assertTrue(navigation_errors(events()[:-1] + ['NAVIGATION ERROR x'], dict(PROBE, hold=False)))
+        self.assertIn('break', navigation_script(dict(PROBE, hold=False)).split('SAMPLE')[1])
+        self.assertNotIn('%ARRIVED%', navigation_script(PROBE))
+
     def test_floor_is_optional(self):
         probe = {k: v for k, v in PROBE.items() if k != 'floor_z'}
         self.assertEqual(validate_navigation(probe), probe)

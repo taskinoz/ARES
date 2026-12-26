@@ -290,6 +290,14 @@ certify every intervening frame, swept collision, animation appearance, combat,
 other NPC hulls or dynamic/repeated routes. R1 setup is guarded against MCP
 retries. Failures to build/load a graph must not be called navigation passes.
 
+Optional fields:
+
+- `actor`: `grunt` (default), `spectre` or `atlas`. `round_trips` (1 to 3) sends it back as well.
+- `hold`: `false` asks only that each leg reaches its goal, and ends the leg there. Use it on real maps: the
+  game's own AI leaves its goal after about ten seconds.
+- `obstacle`: `{"model", "from", "to", "seconds", "after"}` slides a solid prop into place on the first leg.
+  An NPC can stall behind one that covers a walk link, on retail graphs too.
+
 MRVN-Radiant's `tools/respawn/prepare_tf1_navigation.py` generates original floor,
 pillar and node geometry plus checks; it generates no AIN or retail assets.
 The native R1Delta 3.0.5 `updateain` builder needs its initialization hook enabled
