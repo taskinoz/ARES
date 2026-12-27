@@ -60,6 +60,25 @@ def restore_startup_videos(media):
     return True
 
 
+FILM_GRAIN = 'noise_filter_scale'  # Titanfall 2 and Apex; 0 is off, 0.006 the default
+
+
+def film_grain_line(profile):
+    """The film grain line of a profile.cfg, or None. The game saves the setting there at exit."""
+    path = Path(profile)
+    lines = path.read_bytes().splitlines(keepends=True) if path.is_file() else []
+    return next((line for line in lines if line.startswith(FILM_GRAIN.encode() + b' ')), None)
+
+
+def restore_film_grain(profile, line):
+    """Put back the line film_grain_line returned before a run; True if the file changed."""
+    path, now = Path(profile), film_grain_line(profile)
+    if now is None or now == line:
+        return False
+    path.write_bytes(path.read_bytes().replace(now, line or b'', 1))
+    return True
+
+
 def split_console_commands(line):
     """``a; b "c;d"`` -> ['a', 'b "c;d"'], as the engine's command buffer splits it."""
     if not isinstance(line, str) or any(c in line for c in '\r\n\0'):

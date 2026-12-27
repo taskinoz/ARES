@@ -63,7 +63,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tfo_harness import capture_window, expectation_errors, height_expectations  # noqa: E402
 from screenshots import engine_name, review_frames, wait_engine_screenshot  # noqa: E402
-from harness_common import skip_startup_videos  # noqa: E402
+from harness_common import film_grain_line, restore_film_grain, skip_startup_videos  # noqa: E402
 
 # Printed when the EA app is not signed in; the client then drops after the map loads.
 ORIGIN_LOST = 'Lost connection to Origin'
@@ -72,6 +72,8 @@ HARNESS_MOD = 'ARES.MapHarness'
 HARNESS_SOURCE = Path(__file__).resolve().parent / 'northstar' / HARNESS_MOD
 CORE_MODS = ('Northstar.Client', 'Northstar.Custom', 'Northstar.CustomServers')
 OWNER = '.ares-harness-owner'
+# Shared by every Northstar profile.
+GAME_PROFILE = Path.home() / 'Documents/Respawn/Titanfall2/profile/profile.cfg'
 PROFILE_MARKER = '.ares-harness-profile'
 CONTEXTS = ('ui', 'client', 'server')
 MAX_HOLD = 25  # seconds the server VM's poll may wait for a job
@@ -443,6 +445,7 @@ class Session:
         if self.skip_videos:
             # Empties r2/media/startupvids.txt; the original stays as startupvids.txt.ares-original.
             self.startup_videos = skip_startup_videos(self.game / 'r2' / 'media')
+        self.film_grain = (film_grain_line(GAME_PROFILE),)
         self.process = subprocess.Popen(command, cwd=self.game)
         self.wait_state('ui', lambda s: s.get('ready') is True, self.startup_timeout, 'main menu')
 
@@ -538,6 +541,8 @@ class Session:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait(timeout=30)
+        if getattr(self, 'film_grain', None):
+            restore_film_grain(GAME_PROFILE, *self.film_grain)
         text = self.redact(self.log_text())
         if text:
             self.output.mkdir(parents=True, exist_ok=True)
@@ -627,6 +632,8 @@ def run_checks(session, checks, mode, report, timeout=300):
         checks_out.append({'name': 'weapon_cubemap held', 'passed': data.get('weapon') == 'weapon_cubemap'})
         time.sleep(1.5)
     engine = checks.get('engine_screenshots', True)
+    if views:  # comparisons need pictures without film grain; close() restores the setting
+        session.run('ui', 'console', command='noise_filter_scale 0')
     if views and checks.get('hide_hud', True):
         session.run('ui', 'console', command='cl_drawhud 0')
         if held:  # first-person views show the RUI HUD, which cl_drawhud leaves on

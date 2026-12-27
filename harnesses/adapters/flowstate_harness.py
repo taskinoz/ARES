@@ -291,7 +291,9 @@ def mod_script(views, token, hide_hud=True, settle=6.0, hold=2.0, relative=False
     base = 'player.GetOrigin()' if relative else '<0, 0, 0>'
     # cl_drawhud does not reach the S21 RUI HUD; Flowstate's dev HUD toggle sets the
     # cinematic flags that hide the main and permanent HUD, and hides the obituary.
-    hud = ('\tDevHud_ClientSet( true )\n\tClientCommand( "cl_drawhud 0" )\n' if hide_hud else '')
+    # No film grain in pictures; the profile backup restores the player's value.
+    hud = '\tClientCommand( "noise_filter_scale 0" )\n'
+    hud += ('\tDevHud_ClientSet( true )\n\tClientCommand( "cl_drawhud 0" )\n' if hide_hud else '')
     restore = ('\tDevHud_ClientSet( false )\n\tClientCommand( "cl_drawhud 1" )\n' if hide_hud else '')
     # The spheres model sits about 11 units in front of its origin, like a view model.
     balls_create = ('\tentity balls = CreateClientSidePropDynamic( <0, 0, 0>, <0, 0, 0>, $"mdl/dev/envballs.rmdl" )\n'

@@ -100,6 +100,11 @@ Shared behaviour ([`adapters/harness_common.py`](adapters/harness_common.py)):
   `python harnesses/adapters/harness_common.py restore-videos <media folder>` to
   put it back. Measured 3 December 2026: Northstar went from launch to the main
   menu in 11-12 s.
+- **Film grain is off in pictures.** Titanfall 2 and Apex save it as
+  `noise_filter_scale` (default 0.006) in `profile.cfg`, which normal play
+  shares. The Northstar, R5Reloaded and Flowstate adapters set it to 0 for
+  captures and put the player's value back at exit. Titanfall 1 and Titanfall
+  Online have no such setting; their grain needs `-filmgrain`.
 - **Console lines are split like the engine splits them.** The Flowstate and R5
   netconsoles take one command per request, so `a; b` (outside quotes) is sent as
   two commands rather than rejected.

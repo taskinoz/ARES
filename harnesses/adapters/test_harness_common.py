@@ -6,7 +6,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from harness_common import (VIDEO_BACKUP, VIDEO_LIST, restore_startup_videos, skip_startup_videos,  # noqa: E402
+from harness_common import (VIDEO_BACKUP, VIDEO_LIST, film_grain_line, restore_film_grain,  # noqa: E402
+                            restore_startup_videos, skip_startup_videos,
                             split_console_commands, write_failure_report)
 from tfo_harness import console_token, expectation_errors, height_expectations, insert_console  # noqa: E402
 
@@ -111,6 +112,22 @@ class DropExpectations(unittest.TestCase):
     def test_rejects_unknown(self):
         with self.assertRaises(ValueError):
             height_expectations({'drop_q': []})
+
+
+class FilmGrain(unittest.TestCase):
+    def test_the_players_value_comes_back_and_nothing_else_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            profile = Path(temp) / 'profile.cfg'
+            self.assertIsNone(film_grain_line(profile))
+            self.assertFalse(restore_film_grain(profile, None))
+            profile.write_bytes(b'a "1"\r\nnoise_filter_scale "5"\r\nb "2"\r\n')
+            before = film_grain_line(profile)
+            self.assertFalse(restore_film_grain(profile, before))
+            profile.write_bytes(b'a "3"\r\nnoise_filter_scale "0"\r\nb "2"\r\n')
+            self.assertTrue(restore_film_grain(profile, before))
+            self.assertEqual(profile.read_bytes(), b'a "3"\r\nnoise_filter_scale "5"\r\nb "2"\r\n')
+            self.assertTrue(restore_film_grain(profile, None))
+            self.assertEqual(profile.read_bytes(), b'a "3"\r\nb "2"\r\n')
 
 
 class HarnessEntryPoints(unittest.TestCase):

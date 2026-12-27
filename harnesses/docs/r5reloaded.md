@@ -90,6 +90,8 @@ temporary copies are removed on stop.
   because the console takes one command per request.
 - In client mode, `media/startupvids.txt` is emptied before launch, keeping
   `startupvids.txt.ares-original`.
+- In client mode, `load` sets `noise_filter_scale 0` (film grain off) and `stop`
+  restores the line in `Saved Games/Respawn/Apex/profile/profile.cfg`.
 
 Verified 28 October 2026: dedicated Coliseum boot and reload each created a
 fresh server VM, and eight collision probes matched source fractions within

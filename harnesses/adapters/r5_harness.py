@@ -23,9 +23,10 @@ import sys
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from harness_common import skip_startup_videos, split_console_commands  # noqa: E402
+from harness_common import film_grain_line, restore_film_grain, skip_startup_videos, split_console_commands  # noqa: E402
 
 MAX_FRAME = 1024 * 1024
+PROFILE = Path.home() / 'Saved Games/Respawn/Apex/profile/profile.cfg'
 
 
 def varint(value):
@@ -247,6 +248,7 @@ class Harness:
         args = [str(exe), '-launcher', '1', '-dev', '-devsdk', '-console', '-novid',
                 '-playlistfile', self.playlist_name, '+exec', cfg_name]
         if mode == 'client':
+            self.film_grain = (film_grain_line(PROFILE),)
             args += ['-windowed', '-noborder', '-w', '1280', '-h', '720']
             # -novid does not stop the R5 client's intro videos; an empty list does.
             # The original stays beside it as startupvids.txt.ares-original.
@@ -349,6 +351,8 @@ class Harness:
                     self.last_load.update(state='mode_mismatch', evidence=evidence, fresh_server_vm=True)
                 else:
                     self.last_load.update(state='loaded', evidence=evidence, fresh_server_vm=True)
+                if getattr(self, 'mode', None) == 'client':
+                    self.command('noise_filter_scale 0', timeout=2)  # comparable pictures; stop() restores it
                 return self.status()
             time.sleep(.5)
         self.last_load['state'] = 'timeout'
@@ -368,6 +372,9 @@ class Harness:
         if self.console:
             self.console.close()
             self.console = None
+        if getattr(self, 'film_grain', None):
+            restore_film_grain(PROFILE, *self.film_grain)
+            self.film_grain = None
         if getattr(self, 'playlist_name', None):
             (self.game / 'platform' / self.playlist_name).unlink(missing_ok=True)
         return self.status()
