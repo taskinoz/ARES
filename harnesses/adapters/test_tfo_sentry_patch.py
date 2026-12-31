@@ -58,6 +58,21 @@ class TfoSentryPatchTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             patcher.do_apply(self.dll, self.backup)
 
+    def test_harness_warns_only_when_unpatched(self):
+        import contextlib
+        import io
+        import tfo_harness
+        game = self.dll.parent.parent
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(tfo_harness.sentry_warning(game), 'original')
+        self.assertIn('apply', err.getvalue())
+        patcher.do_apply(self.dll, self.backup)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(tfo_harness.sentry_warning(game), 'patched')
+        self.assertEqual(err.getvalue(), '')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -13,6 +13,20 @@ Omit `--maps` to test a retail map. `--game` defaults to R1Delta's registry
 `InstallPath` (`HKCU\Software\R1Delta`), and `--r1delta` defaults to the newest
 `%LOCALAPPDATA%/R1Delta/app-*`.
 
+- `r1/media/startupvids.txt` is emptied before launch, since R1Delta ignores
+  `-novid` (see [the README](../README.md)). Use `--keep-startup-videos` to leave it alone.
+- Drops take `drop_velocities` and `drop_angles` (`[[x, y, z]]`, one per drop).
+  `expect` also takes `drop_x`, `drop_y` and `drop_settle`. `drop_settle` is how far
+  the prop moved in the last 2 s of its `drop_samples`, because R1Delta's
+  `GetVelocity` only echoes the velocity a prop was given. The report records
+  `load_seconds` (from the `map` command to in game) and `attempts`.
+- "R1Delta exited with code 0 before its control server started": the game quit
+  about 12 s after launch, before any map. On 3 December 2026 this happened on
+  every launch, even for a retail map. It still happened with the startup videos
+  restored, with `-multiple` and `-usemcp` dropped, and with the user's addons
+  turned off. The same build worked on 30 November. Start R1Delta from its own
+  launcher to see whether it reaches the menu before you change a map.
+
 ## How it works
 
 - **Control.** R1Delta ships a JSON-RPC (MCP) server, registered with `-usemcp`
@@ -47,7 +61,11 @@ Omit `--maps` to test a retail map. `--game` defaults to R1Delta's registry
 - **Material dependencies.** `--material-files DIR` stages an explicit loose
   tree containing `materials/**/*.vmt` and `materials/**/*.vtf` in the owned
   addon. Supply the material's complete texture, cubemap and bottom-material
-  dependencies. Linked paths, empty trees and other file types are rejected.
+  dependencies. A `models/` folder beside `materials/` (model files only:
+  `.mdl`, `.vvd`, `.vtx`, `.phy`, ...) is staged too, so the `r1delta/<Name>`
+  folder of `build_tf1_package.py` installs whole; the TFO harness does the
+  same with `tfo/<Name>/mod`. A model left out draws as the error model.
+  Linked paths, empty trees and other file types are rejected.
   This stages supplied files; it does not discover or convert dependencies.
 - **Paused server.** On maps without a match intro, the loadout menu pauses
   the server and physics stops. The harness sends `unpause nomsg` once the
@@ -271,6 +289,14 @@ axis-aligned volume; expand it for the desired hull clearance. It does not
 certify every intervening frame, swept collision, animation appearance, combat,
 other NPC hulls or dynamic/repeated routes. R1 setup is guarded against MCP
 retries. Failures to build/load a graph must not be called navigation passes.
+
+Optional fields:
+
+- `actor`: `grunt` (default), `spectre` or `atlas`. `round_trips` (1 to 3) sends it back as well.
+- `hold`: `false` asks only that each leg reaches its goal, and ends the leg there. Use it on real maps: the
+  game's own AI leaves its goal after about ten seconds.
+- `obstacle`: `{"model", "from", "to", "seconds", "after"}` slides a solid prop into place on the first leg.
+  An NPC can stall behind one that covers a walk link, on retail graphs too.
 
 MRVN-Radiant's `tools/respawn/prepare_tf1_navigation.py` generates original floor,
 pillar and node geometry plus checks; it generates no AIN or retail assets.

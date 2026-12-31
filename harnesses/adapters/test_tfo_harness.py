@@ -1,3 +1,4 @@
+import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -8,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tfo_harness import SCRIPT, MOD, main, CrashHandlers, game_crashed, target_map_loaded, target_map_started, write_mod, expectation_errors, height_expectations, screenshot_results, view_errors, map_source
+from tfo_harness import SCRIPT, MOD, main, saved_enabled_mods, CrashHandlers, game_crashed, target_map_loaded, target_map_started, write_mod, expectation_errors, height_expectations, screenshot_results, view_errors, map_source
 
 
 @contextmanager
@@ -38,6 +39,57 @@ def close_process(process):
     # CPython retains the Windows process handle until Popen is collected. Close
     # it before TemporaryDirectory removes the executable's image section.
     process._handle.Close()
+
+
+class MaterialTreeTests(unittest.TestCase):
+    def test_package_models_are_installed_with_materials(self):
+        from tfo_harness import material_tree
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            (source / 'materials/mrvn').mkdir(parents=True)
+            (source / 'materials/mrvn/crate.vmt').write_text('VertexLitGeneric {}')
+            found = [r.as_posix() for _, r in material_tree(source)]
+            self.assertEqual(found, ['materials/mrvn/crate.vmt'])
+            (source / 'models/mrvn').mkdir(parents=True)
+            for part in ('mdl', 'vvd', 'dx11.vtx'):
+                (source / f'models/mrvn/crate.{part}').write_bytes(b'x')
+            found = [r.as_posix() for _, r in material_tree(source)]
+            self.assertEqual(found, ['materials/mrvn/crate.vmt', 'models/mrvn/crate.dx11.vtx',
+                                     'models/mrvn/crate.mdl', 'models/mrvn/crate.vvd'])
+            (source / 'resource/overviews').mkdir(parents=True)
+            (source / 'resource/overviews/mp_x.txt').write_text('"mp_x" {}')
+            self.assertIn('resource/overviews/mp_x.txt', [r.as_posix() for _, r in material_tree(source)])
+            (source / 'models/mrvn/crate.nut').write_text('script')
+            with self.assertRaisesRegex(ValueError, 'unsupported material file'):
+                material_tree(source)
+
+
+class ShaderInstallTests(unittest.TestCase):
+    def test_shaders_go_to_the_platform_folder_and_are_removed(self):
+        from tfo_harness import install_shaders, material_tree, remove_shaders
+        with tempfile.TemporaryDirectory() as temp:
+            game, source = Path(temp) / 'game', Path(temp) / 'source'
+            (game / 'Mods').mkdir(parents=True)
+            (game / 'Data').mkdir()
+            (source / 'materials').mkdir(parents=True)
+            (source / 'materials/a.vmt').write_text('screenspace_general {}')
+            (source / 'shaders/fxc').mkdir(parents=True)
+            (source / 'shaders/fxc/a_ps40.vcs').write_bytes(b'x')
+            files = [item for item in material_tree(source) if item[1].parts[0] == 'shaders']
+            self.assertEqual(len(files), 1)
+            install_shaders(game, files)
+            target = game / 'Data/platform/shaders/fxc/a_ps40.vcs'
+            self.assertEqual(target.read_bytes(), b'x')
+            install_shaders(game, files)  # a killed run is cleaned up first
+            remove_shaders(game)
+            self.assertFalse((game / 'Data/platform').exists())
+            self.assertTrue((game / 'Data').is_dir())
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b'theirs')
+            with self.assertRaisesRegex(ValueError, 'exists'):
+                install_shaders(game, files)
+            remove_shaders(game)
+            self.assertEqual(target.read_bytes(), b'theirs')
 
 
 class TfoHarnessTests(unittest.TestCase):
@@ -139,8 +191,9 @@ class TfoHarnessTests(unittest.TestCase):
             arguments = ['tfo_harness','--game',str(game),'--maps',str(maps),
                          '--map','mp_test','--output',str(root/'output')]
             with patch('sys.argv',arguments), patch('tfo_harness.subprocess.Popen',side_effect=OSError('test launch failure')):
-                with self.assertRaisesRegex(OSError,'test launch failure'):
-                    main()
+                self.assertEqual(main(),1)
+            report = json.loads((root/'output'/'report.json').read_text(encoding='utf-8'))
+            self.assertIn('OSError: test launch failure',report['errors'][0])
             self.assertEqual(enabled.read_bytes(),original)
             self.assertFalse((game/'Mods'/MOD).exists())
 
@@ -155,8 +208,11 @@ class TfoHarnessTests(unittest.TestCase):
         from tfo_harness import validate_masks
         self.assertEqual(validate_masks([], 2, 'test'), [])
         self.assertEqual(validate_masks(['shot', 'water'], 2, 'test'), ['shot', 'water'])
-        for values in (None, 'shot', ['solid'], ['shot', None], ['shot', 1],
-                       ['shot', 'unknown'], ['shot', 'water);evil()']):
+        self.assertEqual(validate_masks(['shot', 0x4404031], 2, 'test'), ['shot', 0x4404031])
+        from tfo_harness import mask_token
+        self.assertEqual([mask_token(m) for m in ('shot', 0x4404031)], ['TRACE_MASK_SHOT', '71319601'])
+        for values in (None, 'shot', ['solid'], ['shot', None], ['shot', 0], ['shot', -1], ['shot', True],
+                       ['shot', 1 << 32], ['shot', 1.5], ['shot', 'unknown'], ['shot', 'water);evil()']):
             with self.assertRaises(ValueError):
                 validate_masks(values, 2, 'test')
 
@@ -204,6 +260,18 @@ class TfoHarnessTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     write_mod(root/'game', root/'maps', {'hulls': hulls})
                 self.assertFalse((root/'game').exists())
+
+    def test_named_screenshot_command_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for command in ('screenshot ares_x', 'jpeg view 95', 'quit'):
+                with self.assertRaises(ValueError):
+                    write_mod(root/'game', root/'maps', {'engine_screenshot_command': command})
+            self.assertFalse((root/'game').exists())
+
+    def test_script_requests_the_bare_screenshot_command(self):
+        self.assertEqual(SCRIPT.count('ClientCommand( player, "%ENGINE_SCREENSHOT_COMMAND%" )'), 2)
+        self.assertNotIn('"screenshot %CAPTURE_TOKEN%', SCRIPT)
 
     def test_crash_after_done_still_closes_handler(self):
         self.assertTrue(game_crashed('[ARES] DONE', 1))
@@ -259,6 +327,8 @@ class TfoHarnessTests(unittest.TestCase):
         with process_directory() as folder:
             root = Path(folder)
             invalid = ({'drop_models':['models/a.mdl']},
+                       {'drops':[[0,0,0]],'drop_velocities':[[1,2]]},
+                       {'drops':[[0,0,0]],'drop_angles':[[0,0,0],[0,0,0]]},
                        {'drops':[[0,0,0]],'drop_models':['models/../secret.mdl']},
                        {'drops':[[0,0,0]],'drop_models':['models/a.mdl"; quit']},
                        {'drop_wait':0},{'drop_wait':float('nan')},{'drop_wait':True})
@@ -266,6 +336,28 @@ class TfoHarnessTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     write_mod(root/'game',root/'maps',checks)
                 self.assertFalse((root/'game/Mods'/MOD).exists())
+
+    def test_the_maps_own_level_scripts_are_installed(self):
+        import tfo_harness
+        from unittest import mock
+        with process_directory() as folder:
+            root = Path(folder)
+            maps = root / 'mod/maps'
+            maps.mkdir(parents=True)
+            (maps / 'mp_x.bsp').write_bytes(b'')
+            levels = root / 'mod/scripts/vscripts/client/levels'
+            levels.mkdir(parents=True)
+            (levels / 'cl_mp_x.nut').write_text('// client')
+            (levels / 'cl_mp_other.nut').write_text('// another map')
+            base = root / 'game/Mods/TFORevive.Core/mod/scripts/vscripts'
+            base.mkdir(parents=True)
+            (base / '_mapspawn.nut').write_text('// base')
+            with mock.patch.object(tfo_harness, 'require_entity_sidecars'), mock.patch.object(tfo_harness, 'navigation_graph'):
+                mod = write_mod(root / 'game', maps, {})
+            scripts = mod / 'mod/scripts/vscripts'
+            self.assertEqual((scripts / 'client/levels/cl_mp_x.nut').read_text(), '// client')
+            self.assertFalse((scripts / 'client/levels/cl_mp_other.nut').exists())
+            self.assertFalse((scripts / 'mp/mp_x.nut').exists())
 
     def test_sequential_drops_are_opt_in(self):
         with process_directory() as folder:
@@ -370,6 +462,17 @@ class TfoHarnessTests(unittest.TestCase):
                 process.wait(timeout=5)
             finally:
                 close_process(process)
+
+    def test_a_killed_run_gives_back_the_users_mod_list(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game = Path(folder)
+            (game/'Mods').mkdir()
+            enabled = game/'Mods/enabledmods.json'
+            enabled.write_bytes(b'{"Mine": false}')
+            self.assertEqual(saved_enabled_mods(game), b'{"Mine": false}')
+            enabled.write_bytes(b'{"Mine": true, "ARES.TF1Harness": true}')  # then the run is killed
+            self.assertEqual(saved_enabled_mods(game), b'{"Mine": false}')
+            self.assertEqual(enabled.read_bytes(), b'{"Mine": false}')
 
 
 if __name__ == '__main__':

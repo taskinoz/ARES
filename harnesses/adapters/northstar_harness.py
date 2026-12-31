@@ -29,7 +29,7 @@ checks.json (every key optional):
    "mode_check": true,                 counts spawn, objective and hazard entities
    "views": [[x, y, z, pitch, yaw]],   client camera captures, or with
    "thirdperson": false,               true: views are the player's feet position
-   "engine_screenshots": true,         false: desktop window grabs only
+   "engine_screenshots": true,         false: window captures only
    "hide_hud": true,                   cl_drawhud 0 while capturing views
    "cubemap_weapon": false,            true: hold weapon_cubemap (chrome spheres) and
                                        capture views in first person; views are
@@ -65,13 +65,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tfo_harness import capture_window, expectation_errors, height_expectations  # noqa: E402
 from screenshots import engine_name, review_frames, wait_engine_screenshot  # noqa: E402
+from harness_common import film_grain_line, restore_film_grain, skip_startup_videos  # noqa: E402
+
+# Printed when the EA app is not signed in; the client then drops after the map loads.
+ORIGIN_LOST = 'Lost connection to Origin'
 
 HARNESS_MOD = 'ARES.MapHarness'
 HARNESS_SOURCE = Path(__file__).resolve().parent / 'northstar' / HARNESS_MOD
 CORE_MODS = ('Northstar.Client', 'Northstar.Custom', 'Northstar.CustomServers')
 OWNER = '.ares-harness-owner'
+# Shared by every Northstar profile.
+GAME_PROFILE = Path.home() / 'Documents/Respawn/Titanfall2/profile/profile.cfg'
 PROFILE_MARKER = '.ares-harness-profile'
 CONTEXTS = ('ui', 'client', 'server')
+MAX_HOLD = 25  # seconds the server VM's poll may wait for a job
 MAP_NAME = re.compile(r'[A-Za-z0-9_]+')
 MODE_NAME = re.compile(r'[A-Za-z0-9_]+')
 PROFILE_NAME = re.compile(r'[A-Za-z0-9_.-]+')
@@ -90,6 +97,7 @@ class Controller:
     def __init__(self):
         self.token = uuid.uuid4().hex
         self.jobs = {context: queue.Queue() for context in CONTEXTS}
+        self.polls = {context: 0 for context in CONTEXTS}
         self.states = {}
         self.acks = {}
         self.lock = threading.Lock()
@@ -125,11 +133,8 @@ class Controller:
                     return
                 if self.path.startswith('/poll/') and self.path[6:] in CONTEXTS:
                     context = self.path[6:]
-                    with controller.lock:
-                        controller.states[context] = body
-                    try:
-                        job = controller.jobs[context].get_nowait()
-                    except queue.Empty:
+                    job = controller.next_job(context, body)
+                    if job is None:
                         self.send_response(204)
                         self.end_headers()
                         return
@@ -156,6 +161,31 @@ class Controller:
     def stop(self):
         self.server.shutdown()
         self.server.server_close()
+
+    def next_job(self, context, body):
+        """The job for this poll, or None after the seconds it asks to be held for.
+
+        A newer poll ends an older one: the script VM behind that is gone after a map
+        change, and a job handed to it would be lost.
+        """
+        hold = body.pop('hold', 0)
+        hold = min(max(hold, 0), MAX_HOLD) if isinstance(hold, (int, float)) else 0
+        end = time.monotonic() + hold
+        with self.lock:
+            self.states[context] = body
+            self.polls[context] += 1
+            mine = self.polls[context]
+        while True:
+            with self.lock:
+                if self.polls[context] != mine:
+                    return None
+                try:
+                    return self.jobs[context].get_nowait()
+                except queue.Empty:
+                    pass
+            if time.monotonic() >= end:
+                return None
+            time.sleep(0.05)
 
     def state(self, context):
         with self.lock:
@@ -275,8 +305,11 @@ class Session:
     """
 
     def __init__(self, game, output, profile='R2AresHarness', mods=(), maps=None, map_name=None,
-                 enable_installed=(), width=1280, height=720, extra_args=(), startup_timeout=240, hostport=37040):
+                 enable_installed=(), width=1280, height=720, extra_args=(), startup_timeout=240, hostport=37040,
+                 skip_videos=True):
         self.game = Path(game).resolve()
+        self.skip_videos = skip_videos
+        self.startup_videos = None
         self.output = Path(output).resolve()
         if (not PROFILE_NAME.fullmatch(profile) or profile.endswith('.') or
                 Path(profile).is_reserved() or profile.lower() == 'r2northstar'):
@@ -298,7 +331,7 @@ class Session:
         self.enabled_backup = None
         self.log_start = time.time()
         self.old_logs = set()
-        self.old_dumps = set()
+        self.old_dumps = None  # unknown until prepare() has listed them
         self.crash_dumps = []
         self.closed = False
         self.closed_log = ''
@@ -420,6 +453,10 @@ class Session:
                    '+ip', '127.0.0.1', '+hostport', str(self.hostport), '+sv_lan', '1', '+developer', '1',
                    '+ares_harness_enabled', '1', '+ares_harness_port', str(self.controller.port),
                    '+ares_harness_token', self.controller.token, *self.extra_args]
+        if self.skip_videos:
+            # Empties r2/media/startupvids.txt; the original stays as startupvids.txt.ares-original.
+            self.startup_videos = skip_startup_videos(self.game / 'r2' / 'media')
+        self.film_grain = (film_grain_line(GAME_PROFILE),)
         self.process = subprocess.Popen(command, cwd=self.game)
         self.wait_state('ui', lambda s: s.get('ready') is True, self.startup_timeout, 'main menu')
 
@@ -436,7 +473,7 @@ class Session:
     def new_crash_dumps(self):
         """Crash dumps Northstar wrote to the profile since prepare(); older dumps are ignored."""
         logs = self.profile / 'logs'
-        if not logs.exists():
+        if self.old_dumps is None or not logs.exists():
             return []
         return sorted(p for p in logs.glob('*.dmp') if p.is_file() and p.name not in self.old_dumps)
 
@@ -456,9 +493,12 @@ class Session:
                 raise RuntimeError(f'game exited before {what}')
             if predicate(self.controller.state(context)):
                 return self.controller.state(context)
-            errors = self.script_errors()
+            text = self.log_text()
+            errors = self.script_errors(text)
             if errors:
                 raise RuntimeError('script error before ' + what + ': ' + errors[0])
+            if ORIGIN_LOST in text:  # the client has left the map; waiting longer only burns the timeout
+                raise RuntimeError(f'"{ORIGIN_LOST}" before {what}')
             time.sleep(0.5)
         raise TimeoutError(f'{what} not reached within {timeout}s')
 
@@ -486,7 +526,7 @@ class Session:
         return generation
 
     def capture(self, path, engine=True):
-        """Save a view to path. Returns 'engine', 'window-fallback' or None.
+        """Save a view to path. Returns 'engine', 'printwindow', 'window-fallback' or None.
 
         The engine screenshot (r2/screenshots/<unique name>.tga) reads the
         rendered frame without focusing the window; the desktop grab is used
@@ -499,7 +539,7 @@ class Session:
             self.run('ui', 'console', command='screenshot ' + name)
             if wait_engine_screenshot([self.game / 'r2' / 'screenshots'], name, path, requested):
                 return 'engine'
-        return 'window-fallback' if capture_window(self.process.pid, path) else None
+        return capture_window(self.process.pid, path, print_first=True)
 
     def close(self):
         if self.closed:
@@ -512,6 +552,8 @@ class Session:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait(timeout=30)
+        if getattr(self, 'film_grain', None):
+            restore_film_grain(GAME_PROFILE, *self.film_grain)
         text = self.redact(self.log_text())
         if text:
             self.output.mkdir(parents=True, exist_ok=True)
@@ -615,6 +657,8 @@ def run_checks(session, checks, mode, report, timeout=300):
         checks_out.append({'name': 'weapon_cubemap held', 'passed': data.get('weapon') == 'weapon_cubemap'})
         time.sleep(1.5)
     engine = checks.get('engine_screenshots', True)
+    if views:  # comparisons need pictures without film grain; close() restores the setting
+        session.run('ui', 'console', command='noise_filter_scale 0')
     if views and checks.get('hide_hud', True):
         session.run('ui', 'console', command='cl_drawhud 0')
         if held:  # first-person views show the RUI HUD, which cl_drawhud leaves on
@@ -681,18 +725,31 @@ def main(argv=None):
     p.add_argument('--timeout', type=int, default=300, help='Seconds for the map to load')
     p.add_argument('--hostport', type=int, default=37040,
                    help='Listen-server port; keep it off any dedicated server port (37015)')
+    p.add_argument('--keep-startup-videos', action='store_true',
+                   help='leave r2/media/startupvids.txt alone (by default it is emptied; the original is kept '
+                        'as startupvids.txt.ares-original, restore with harness_common.py restore-videos)')
     args = p.parse_args(argv)
     if args.game is None:
         p.error('--game is required (or set ARES_R2_GAME)')
     if not MAP_NAME.fullmatch(args.map) or not MODE_NAME.fullmatch(args.mode):
         p.error('invalid map or mode name')
-    checks = validate_checks(read_json(args.checks) if args.checks else {})
-    args.output.mkdir(parents=True, exist_ok=True)
     started = time.time()
     report = {'map': args.map, 'mode': args.mode, 'loaded': False, 'finished': False, 'events': [],
               'checks': [], 'screenshots': [], 'errors': [], 'script_errors': [], 'crash_dumps': []}
-    session = Session(args.game, args.output, profile=args.profile, mods=args.mod, maps=args.maps,
-                      map_name=args.map, enable_installed=args.enable, hostport=args.hostport)
+    try:
+        checks = validate_checks(read_json(args.checks) if args.checks else {})
+        args.output.mkdir(parents=True, exist_ok=True)
+        session = Session(args.game, args.output, profile=args.profile, mods=args.mod, maps=args.maps,
+                          map_name=args.map, enable_installed=args.enable, hostport=args.hostport,
+                          skip_videos=not args.keep_startup_videos)
+    except Exception as error:  # report.json and result.json in the usual place, whatever failed
+        report['errors'].append(f'harness: {type(error).__name__}: {error}')
+        args.output.mkdir(parents=True, exist_ok=True)
+        (args.output / 'report.json').write_text(json.dumps(report, indent=2))
+        result = build_result(report, started, args.mode)
+        (args.output / 'result.json').write_text(json.dumps(result, indent=2))
+        print(json.dumps(result, indent=2))
+        return 1
     text = ''
     try:
         with session:
@@ -707,6 +764,10 @@ def main(argv=None):
     report['errors'].extend(f'CRASH: Northstar wrote {name}' for name in report['crash_dumps'])
     report['errors'].extend(e for e in report['script_errors'] if not any(e in seen for seen in report['errors']))
     report['errors'].extend(expectation_errors(report['events'], checks.get('expect', {})))
+    if ORIGIN_LOST in text:
+        report['errors'].append(f'Northstar: "{ORIGIN_LOST}". Sign in to the EA app (Origin) and run again; '
+                                'Northstar drops the client without it')
+    report['startup_videos'] = session.startup_videos
     (args.output / 'report.json').write_text(json.dumps(report, indent=2))
     result = build_result(report, started, args.mode)
     (args.output / 'result.json').write_text(json.dumps(result, indent=2))

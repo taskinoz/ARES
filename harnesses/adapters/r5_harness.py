@@ -19,9 +19,14 @@ import struct
 import subprocess
 import threading
 import time
+import sys
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness_common import film_grain_line, restore_film_grain, skip_startup_videos, split_console_commands  # noqa: E402
+
 MAX_FRAME = 1024 * 1024
+PROFILE = Path.home() / 'Saved Games/Respawn/Apex/profile/profile.cfg'
 
 
 def varint(value):
@@ -243,7 +248,11 @@ class Harness:
         args = [str(exe), '-launcher', '1', '-dev', '-devsdk', '-console', '-novid',
                 '-playlistfile', self.playlist_name, '+exec', cfg_name]
         if mode == 'client':
+            self.film_grain = (film_grain_line(PROFILE),)
             args += ['-windowed', '-noborder', '-w', '1280', '-h', '720']
+            # -novid does not stop the R5 client's intro videos; an empty list does.
+            # The original stays beside it as startupvids.txt.ares-original.
+            self.startup_videos = skip_startup_videos(self.game / 'media')
         self.log_dirs_before = {p.name for p in (self.game / 'platform/logs').glob('*') if p.is_dir()}
         self.engine_log_dir = None
         # Keep all engine output local; expose only filtered netconsole events.
@@ -277,7 +286,9 @@ class Harness:
             raise ConnectionError('Boot the harness first')
         marker = 'ARES_HARNESS_BARRIER_' + uuid.uuid4().hex
         start = getattr(self, 'sequence', 0)
-        self.console.command(text)
+        # "a; b" is two commands to the engine; the netconsole takes one per request.
+        for line in split_console_commands(text):
+            self.console.command(line)
         self.console.command('script print("' + marker + '")')
         deadline = time.monotonic() + min(max(float(timeout), .1), 30)
         with self.condition:
@@ -292,6 +303,18 @@ class Harness:
             entries = [e for e in self.events if e['sequence'] > start]
         return dict(acknowledged=False, events=entries, state=self.status())
 
+    def leave_level(self, timeout=15):
+        """Disconnect and wait until the host game has shut down."""
+        start = getattr(self, 'sequence', 0)
+        self.console.command('disconnect')
+        deadline = time.monotonic() + timeout
+        with self.condition:
+            while time.monotonic() < deadline:
+                if any(e['sequence'] > start and 'Shutdown host game' in e['text'] for e in self.events):
+                    break
+                self.condition.wait(.2)
+        time.sleep(2)
+
     def load(self, map, playlist, gamemode=None, timeout=45):
         map, playlist = identifier(map), identifier(playlist)
         if gamemode is None:
@@ -300,6 +323,9 @@ class Harness:
         if not self.console:
             raise ConnectionError('Boot the harness first')
         active_playlist = 'ares_harness_run'
+        # A client that is in a level ignores launchplaylist, map and changelevel, without a message.
+        if getattr(self, 'mode', None) == 'client' and self.last_load:
+            self.leave_level()
         self.last_load = dict(map=map, playlist=playlist, active_playlist=active_playlist, requested_gamemode=gamemode,
                               state='loading', started=time.time())
         start_sequence = getattr(self, 'sequence', 0)
@@ -314,17 +340,24 @@ class Harness:
             if self.process.poll() is not None or self.console.error or self.status()['crash']:
                 self.last_load['state'] = 'failed'
                 return self.status()
+            with self.condition:
+                new_vm = any(e['sequence'] > start_sequence and 'Created SERVER VM' in e['text'] for e in self.events)
+            if not new_vm:
+                # The old level's script VM is freed during the change. "script" then
+                # runs on freed memory: r5apex.exe +0x10655EA / +0x10655F1.
+                time.sleep(.25)
+                continue
             marker = 'ARES_HARNESS_PROBE_' + uuid.uuid4().hex
             result = self.command(f'script print("{marker} " + GetMapName() + " " + GetCurrentPlaylistName() + " " + GameRules_GetGameMode() + " entities=" + Flag("EntitiesDidLoad"))', timeout=2)
             text = '\n'.join(e['text'] for e in result.get('events', []))
-            with self.condition:
-                new_vm = any(e['sequence'] > start_sequence and 'Created SERVER VM' in e['text'] for e in self.events)
-            if new_vm and marker in text and map in text and active_playlist in text and 'entities=true' in text:
+            if marker in text and map in text and active_playlist in text and 'entities=true' in text:
                 evidence = '\n'.join(line for line in text.splitlines() if marker in line)
                 if gamemode and not re.search(r'\b' + re.escape(gamemode) + r'\b', text):
                     self.last_load.update(state='mode_mismatch', evidence=evidence, fresh_server_vm=True)
                 else:
                     self.last_load.update(state='loaded', evidence=evidence, fresh_server_vm=True)
+                if getattr(self, 'mode', None) == 'client':
+                    self.command('noise_filter_scale 0', timeout=2)  # comparable pictures; stop() restores it
                 return self.status()
             time.sleep(.5)
         self.last_load['state'] = 'timeout'
@@ -344,6 +377,9 @@ class Harness:
         if self.console:
             self.console.close()
             self.console = None
+        if getattr(self, 'film_grain', None):
+            restore_film_grain(PROFILE, *self.film_grain)
+            self.film_grain = None
         if getattr(self, 'playlist_name', None):
             (self.game / 'platform' / self.playlist_name).unlink(missing_ok=True)
         return self.status()

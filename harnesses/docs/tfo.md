@@ -34,6 +34,7 @@ The [shared format](../README.md#shared-checks-format), plus physics drops:
 | `drop_models` | One `models/...mdl` per drop (default: rocket physics with grenade appearance) |
 | `drop_wait` | Seconds before sampling (default 4) |
 | `drop_sequential` | Test one prop at a time, destroying each after sampling |
+| `drop_velocities`, `drop_angles` | Start velocity (a throw) and pitch, yaw, roll for each drop |
 | `drop_samples` | Log all props' positions every 0.2 s |
 | `view_commands` | Console commands before views, e.g. `["thirdperson"]` |
 | `expect.drop_z` | `[[index, min, max]]` expected resting heights |
@@ -121,9 +122,14 @@ launch is `unclear` for this reason. Prefer `drop_sequential`, which
   On a captured crash the harness closes only this launch's
   `crashpad_handler.exe` and `messagebox-win.exe`.
 - **`-dev` crashes** at startup in the NVIDIA driver, so it isn't used.
-- **Screenshots.** The engine's `screenshot` writes nothing and `PrintWindow`
-  returns black, so the screen is read. Keep the window visible, and answer any
-  Windows Firewall prompt for `TFO.exe` first.
+- **Screenshots.** `screenshot <name>` crashes TFO (as it does R1Delta), but
+  the bare `screenshot` and `jpeg` work: they write the next numbered
+  `<map>NNNN.tga` / `.jpg` to `Documents/TitanfallOnline/Screenshots`. The
+  harness takes only files that appear during its launch, in order, and removes
+  them. `PrintWindow` with `PW_RENDERFULLCONTENT` is the first fallback (it
+  works while the game is covered); a screen grab is the last, and is refused
+  when another window covers the game. Answer any Windows Firewall prompt for
+  `TFO.exe` first.
 
 ## Startup blockers
 
@@ -172,16 +178,19 @@ tracks it in [bugs#59](https://github.com/TFORevive/bugs/issues/59).
 binary workaround. It verifies the installed hash, writes the original to
 `<ARES>/.local/respawn/tfo-crash-patch/sentry-original-backup.dll`, replaces
 the `DllMain` prologue at file offset `0x7c00` / RVA `0x8800` with
-`b8 01 00 00 00 c3` (`mov eax, 1; ret`), and restores the DLL after `run`.
+`b8 01 00 00 00 c3` (`mov eax, 1; ret`). On the maintainer's machine the patch
+stays applied: apply it once, and `revert` puts the stock DLL back when needed. `run`
+applies it for one command and restores whatever state it found. `tfo_harness.py`
+warns when the DLL is not patched (a TFORevive update can put the stock one back).
 Patched SHA-256:
 `f93c0d4be3ee78509f043bedecd3d58eed66492357194e1043434db74f813bf1`.
 
 ```powershell
 python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" status
-python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" apply
-python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" revert
+python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" apply   # once; it stays
+python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" revert  # back to stock
 python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" run -- `
-    python harnesses/adapters/tfo_harness.py --game "D:/Games/Titanfall Online" ...
+    python harnesses/adapters/tfo_harness.py --game "D:/Games/Titanfall Online" ...  # one-off, on a stock install
 ```
 
 Controlled A/B on the same compiler and replay BSP
@@ -209,8 +218,8 @@ TFORevive fix or a substitute for sentry-native 0.8.4+. It disables per-thread
 stack guarantees, so crash reporting on tiny-stack threads is not guaranteed.
 One driver, one GPU and a small number of sessions were tested. It does not
 cover physics launch breadth, `sprp v12` package loads, image comparisons or
-release deployment. The installed DLL is restored to stock after each `run`;
-verify with `status` before and after a batch. Synthetic patch tests live in
+release deployment. Check `status` after a TFORevive update; `revert` restores the
+stock DLL from the backup. Synthetic patch tests live in
 [`test_tfo_sentry_patch.py`](../adapters/test_tfo_sentry_patch.py).
 
 ## View capture validation
@@ -228,18 +237,19 @@ requires visual review.
 
 
 Optional `trace_masks` and `hull_masks` arrays select one mask per corresponding
-probe row: `playersolid`, `solid`, `shot` or `water`. Empty/omitted arrays retain
-`playersolid`. Nonempty arrays must match the probe count. Values are mapped to
-known engine constants, never interpolated as arbitrary script expressions.
+probe row: `playersolid`, `solid`, `shot` or `water`, or a numeric mask (an integer
+from 1 to 0xFFFFFFFF, for example 71319601 = 0x4404031, the AI safety rays' mask).
+Empty/omitted arrays retain `playersolid`. Nonempty arrays must match the probe count.
+Names are mapped to known engine constants and integers are written as decimal
+literals, never interpolated as arbitrary script expressions.
 These traces do not replace actual fired-projectile or titan gameplay tests.
 
 
-`engine_screenshots: true` experimentally requests the game's `screenshot`
-command, collecting a fresh uniquely named image and converting it to PNG.
-Reports record `capture_methods` as `engine` or `window-fallback`. The option
-is off by default: TFORevive.Core 135 crashed during both JPEG and screenshot
-capture commands in native tests. R1Delta 3.0.5 passed three engine captures and prefers that path by default. Window
-fallbacks can include desktop popups; inspect them before claiming visual parity.
+`engine_screenshots` (default true) requests the game's bare `screenshot`
+command for each view; `engine_screenshot_command: "jpeg"` asks for a JPEG
+instead. The named form is refused because it crashes the game: that was the
+crash seen in earlier native tests. Reports record `capture_methods` per view
+as `engine`, `printwindow` or `window-fallback`.
 
 ### Freecam views
 
@@ -438,6 +448,17 @@ certify every intervening frame, swept collision, animation appearance, combat,
 other NPC hulls or dynamic/repeated routes. R1 setup is guarded against MCP
 retries. Failures to build/load a graph must not be called navigation passes.
 
+Optional fields:
+
+- `actor`: `grunt` (default), `spectre` or `atlas`. `round_trips` (1 to 3) sends it back as well.
+- `hold`: `false` asks only that each leg reaches its goal, and ends the leg there. Use it on real maps: the
+  game's own AI leaves its goal after about ten seconds.
+- `obstacle`: `{"model", "from", "to", "seconds", "after"}` slides a solid prop into place on the first leg.
+  An NPC can stall behind one that covers a walk link, on retail graphs too.
+
+`combat_probe` (TFO only, instead of `navigation_probe`) spawns two teams of grunts or spectres and checks that both
+sides find an enemy, move and do damage: `{"combat_probe":{"teams":[[["grunt",[0,0,1]]],[["spectre",[900,0,1]]]]}}`.
+
 MRVN-Radiant's `tools/respawn/prepare_tf1_navigation.py` generates original floor,
 pillar and node geometry plus checks; it generates no AIN or retail assets.
 The native R1Delta 3.0.5 `updateain` builder needs its initialization hook enabled
@@ -490,3 +511,42 @@ goal helper's `null` angle parameter. The earlier TFO control forcing facing
 MRVN-Radiant's navigation checkpoint. Radius, clearance and hold criteria were
 not relaxed. Piloting, combat, other titan types, default AI, dynamic obstacles
 and fixed-facing behavior remain open.
+
+### Flight profile
+
+`flight_profile` (`true`, or `{"nodes": N}` with N from 0 to 4096, default 64)
+logs `FLIGHT ...` events with what TFO's `_flightpath_shared.nut` measures from
+animations once a map loads: dropship flight paths, deploy frames and rope
+attachments, the grunt's zipline offset, the titan's hotdrop impact offset, the
+trace masks and hulls, and per node the graph's script bits plus samples of
+`GetNeighborNodes` and `GetNearestNodeToPos`. MRVN-Radiant's
+`tf1_flight_profile.py` turns the report into the profile its AIN generator
+uses for the flight bits. The run fails unless `FLIGHT DONE` is logged. The
+numbers come from the user's install: keep the report and profile local.
+
+### Drop probe
+
+`drop_probe` (`harnesses/adapters/drop_checks.py`) checks that titanfalls, drop
+pods and dropships can use the map's AI graph:
+
+```json
+{"drop_probe": {"points": [[0, -384, 0, 90], [640, 0, 0, 180]],
+ "optional": [[1, "strafe"]], "expect": "spawn", "live": true, "ground": 8}}
+```
+
+At each point it asks the game's `GetSpawnPointForStyle` for a titan hotdrop,
+drop pod, both dropship animations and the `ZIPLINE_NPC` style that AI game
+modes use, and logs the node, yaw and that node's flight bit (`DROPS SELECT`).
+With `live` it then drops an atlas with the replacement titan's animation
+(`SuperHotDropGenericTitan`; an offline player has no titan loadout for
+`ForceReplacementTitan`), a drop pod (`LaunchDropPodToGround`) and a zipline
+dropship at the first point, and logs where each actor ends up and its height
+above the ground (`DROPS LANDED`).
+
+`expect: "spawn"` fails a lookup that finds nothing or a node without its bit,
+except pairs listed in `optional`, and fails actors that are dead or above
+`ground`. `expect: "none"` (a graph without flight bits) fails any lookup that
+finds a node. To judge a generated graph, run the same checks on the graph
+TFORevive builds (`+ai_ainRebuildOnMapStart 1`) and compare the `SELECT` lines.
+Keep `sentry.dll` patched (`tfo_sentry_patch.py apply`): without it, TFO often crashes
+before the map loads (see [Startup blockers](#startup-blockers)).

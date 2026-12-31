@@ -94,6 +94,26 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(json.loads(body), {'id': job_id, 'op': 'console', 'command': 'status'})
         self.assertEqual(post(self.controller, '/poll/ui', {})[0], 204)
 
+    def test_held_poll_answers_as_soon_as_a_job_arrives(self):
+        threading.Timer(0.3, self.controller.submit, ('server', 'status')).start()
+        start = time.monotonic()
+        status, body = post(self.controller, '/poll/server', {'hold': 4, 'ready': True})
+        self.assertEqual((status, json.loads(body)['op']), (200, 'status'))
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertEqual(self.controller.state('server'), {'ready': True})
+
+    def test_newer_poll_ends_a_held_one_without_losing_a_job(self):
+        old = []
+        thread = threading.Thread(target=lambda: old.append(post(self.controller, '/poll/server', {'hold': 4})[0]))
+        thread.start()
+        while not self.controller.polls['server']:
+            time.sleep(0.01)
+        self.assertEqual(post(self.controller, '/poll/server', {})[0], 204)
+        self.controller.submit('server', 'status')
+        thread.join(2)
+        self.assertEqual(old, [204])
+        self.assertEqual(post(self.controller, '/poll/server', {})[0], 200)
+
     def test_run_returns_ack_and_raises_on_failure(self):
         def game():
             for ok in (True, False):
@@ -301,6 +321,14 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(session.crash_dumps, ['crash/nsdump new.dmp'])
         self.assertEqual((session.output / 'crash' / 'nsdump new.dmp').read_bytes(), b'new')
         self.assertFalse((session.output / 'crash' / 'nsdump old.dmp').exists())
+
+    def test_failure_before_start_does_not_report_old_crash_dumps(self):
+        session = self.session()
+        session.ensure_profile()
+        logs = session.profile / 'logs'
+        logs.mkdir()
+        (logs / 'nsdump old.dmp').write_bytes(b'old')
+        self.assertEqual(session.new_crash_dumps(), [])
 
     def test_existing_profile_backup_is_byte_identical(self):
         session = self.session()

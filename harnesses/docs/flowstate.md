@@ -41,8 +41,12 @@ python harnesses/adapters/flowstate_harness.py --game "C:/Games/Flowstate" `
 - `relative_to_spawn: true` treats each origin as an offset from where the local
   player spawned. Use it on a map whose coordinates you don't know yet; the report's
   `player` field (from the server) gives the spawn pose for absolute views.
-- `server_commands` run on the dedicated server over RCON after the map loads
-  (one command each; no `;` or line breaks).
+- `server_commands` run on the dedicated server over RCON after the map loads.
+  A line with `;` outside quotes is sent as separate commands, as the engine would
+  split it; line breaks are rejected. If the map never loads, the report's
+  `server_console_tail` holds the last server console lines.
+- The runtime's `media/startupvids.txt` is emptied (the install's copy stays as it
+  is) and the client gets `-novid`. Pass `--keep-startup-videos` to keep the intro.
 - `cubemap_balls: true` places `mdl/dev/envballs.rmdl` (the `weapon_cubemap`
   view model: spheres plus grey and colour charts in S30) as a client-side prop
   in front of the camera at every view, as Flowstate's own art viewer does, so

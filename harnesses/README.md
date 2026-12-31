@@ -84,10 +84,33 @@ Rules for agents:
   missing BSP now fails before any game files are touched. If TFO exits before
   level load, check [the startup blockers](docs/tfo.md#startup-blockers) and
   `python harnesses/adapters/tfo_sentry_patch.py --game "D:/Games/Titanfall Online" status`
-  before changing a fixture. Use that tool's `run` subcommand for the local,
-  reversible sentry-native 0.7.8 workaround.
+  before changing a fixture. The local sentry-native 0.7.8 workaround stays applied
+  (`apply` once, `revert` to undo); `tfo_harness.py` warns when it is missing.
 - A harness run is **runtime** verification only for what it checked. Traces
   passing doesn't prove lighting, materials or client rendering.
+
+Shared behaviour ([`adapters/harness_common.py`](adapters/harness_common.py)):
+
+- **Startup videos are skipped.** `-novid` doesn't stop every intro (R1Delta and
+  the Apex clients ignore it), so the R1Delta, Northstar, R5Reloaded and Flowstate
+  adapters empty `<media>/startupvids.txt` before launching. The original stays
+  beside it as `startupvids.txt.ares-original`. Flowstate edits only its own
+  runtime copy. The others change the install, and the file stays empty after
+  the run. Pass `--keep-startup-videos` to leave it alone, and run
+  `python harnesses/adapters/harness_common.py restore-videos <media folder>` to
+  put it back. Measured 3 December 2026: Northstar went from launch to the main
+  menu in 11-12 s.
+- **Film grain is off in pictures.** Titanfall 2 and Apex save it as
+  `noise_filter_scale` (default 0.006) in `profile.cfg`, which normal play
+  shares. The Northstar, R5Reloaded and Flowstate adapters set it to 0 for
+  captures and put the player's value back at exit. Titanfall 1 and Titanfall
+  Online have no such setting; their grain needs `-filmgrain`.
+- **Console lines are split like the engine splits them.** The Flowstate and R5
+  netconsoles take one command per request, so `a; b` (outside quotes) is sent as
+  two commands rather than rejected.
+- **A report is always written.** If a run fails before it starts (bad checks, a
+  missing install, a staging error), `report.json` still lands in `--output`
+  with `loaded: false` and the error, instead of the file being missing.
 
 ## Tests
 
