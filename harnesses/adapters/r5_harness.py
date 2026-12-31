@@ -340,12 +340,17 @@ class Harness:
             if self.process.poll() is not None or self.console.error or self.status()['crash']:
                 self.last_load['state'] = 'failed'
                 return self.status()
+            with self.condition:
+                new_vm = any(e['sequence'] > start_sequence and 'Created SERVER VM' in e['text'] for e in self.events)
+            if not new_vm:
+                # The old level's script VM is freed during the change. "script" then
+                # runs on freed memory: r5apex.exe +0x10655EA / +0x10655F1.
+                time.sleep(.25)
+                continue
             marker = 'ARES_HARNESS_PROBE_' + uuid.uuid4().hex
             result = self.command(f'script print("{marker} " + GetMapName() + " " + GetCurrentPlaylistName() + " " + GameRules_GetGameMode() + " entities=" + Flag("EntitiesDidLoad"))', timeout=2)
             text = '\n'.join(e['text'] for e in result.get('events', []))
-            with self.condition:
-                new_vm = any(e['sequence'] > start_sequence and 'Created SERVER VM' in e['text'] for e in self.events)
-            if new_vm and marker in text and map in text and active_playlist in text and 'entities=true' in text:
+            if marker in text and map in text and active_playlist in text and 'entities=true' in text:
                 evidence = '\n'.join(line for line in text.splitlines() if marker in line)
                 if gamemode and not re.search(r'\b' + re.escape(gamemode) + r'\b', text):
                     self.last_load.update(state='mode_mismatch', evidence=evidence, fresh_server_vm=True)
