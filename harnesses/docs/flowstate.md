@@ -41,6 +41,8 @@ python harnesses/adapters/flowstate_harness.py --game "C:/Games/Flowstate" `
 - `relative_to_spawn: true` treats each origin as an offset from where the local
   player spawned. Use it on a map whose coordinates you don't know yet; the report's
   `player` field (from the server) gives the spawn pose for absolute views.
+- `player_eye: true` flies the player to each view and looks through its own eyes, so
+  exposure volumes follow. It needs absolute views, not `relative_to_spawn`.
 - `server_commands` run on the dedicated server over RCON after the map loads.
   A line with `;` outside quotes is sent as separate commands, as the engine would
   split it; line breaks are rejected. If the map never loads, the report's

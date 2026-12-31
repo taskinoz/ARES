@@ -283,6 +283,8 @@ def mod_script(views, token, hide_hud=True, settle=6.0, hold=2.0, relative=False
 
     With ``relative`` the view origins are offsets from where the local player
     spawned (useful before a map's coordinates are known)."""
+    if eye and relative:
+        raise ValueError('player_eye needs absolute views, not relative_to_spawn')
     if not TOKEN.fullmatch(token):
         raise ValueError('invalid screenshot token')
     validate_views(views)
@@ -591,6 +593,8 @@ def main(argv=None):
         checks = json.loads(args.checks.read_text(encoding='utf-8-sig'))
         if type(checks.get('cubemap_balls', False)) is not bool:
             raise ValueError('cubemap_balls must be true or false')
+        if type(checks.get('player_eye', False)) is not bool:
+            raise ValueError('player_eye must be true or false')
         for line in checks.get('server_commands', []):
             split_console_commands(line)  # rejects non-strings, newlines and empty commands
         report = run(args, checks)

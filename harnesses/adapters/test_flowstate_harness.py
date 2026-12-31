@@ -108,6 +108,15 @@ class ScriptTests(unittest.TestCase):
         self.assertIn('balls.Destroy()', script)
         self.assertNotIn('envballs', fh.mod_script([[1, 2, 3, 10, 90]], 'ares_tok'))
 
+    def test_player_eye_waits_for_the_player_and_needs_absolute_views(self):
+        view = [[1, 2, 300, 10, 90]]
+        script = fh.mod_script(view, 'ares_tok', eye=True)
+        self.assertNotIn('WorldCrawlerCamera', script)
+        self.assertIn('Distance( player.GetOrigin()', script)
+        self.assertTrue(any('SetOrigin( <1.000, 2.000, 240.000> )' in line for line in fh.eye_commands(view[0])))
+        with self.assertRaises(ValueError):  # the server would never bring the player there
+            fh.mod_script(view, 'ares_tok', eye=True, relative=True)
+
     def test_rejects_bad_views_and_tokens(self):
         for views in ([], [[1, 2, 3]], [[1, 2, 3, 4, 'x']], [[1, 2, 3, 4, True]], 'x'):
             with self.assertRaises(ValueError):
