@@ -320,7 +320,7 @@ class Session:
         self.enabled_backup = None
         self.log_start = time.time()
         self.old_logs = set()
-        self.old_dumps = set()
+        self.old_dumps = None  # unknown until prepare() has listed them
         self.crash_dumps = []
         self.closed = False
         self.closed_log = ''
@@ -462,7 +462,7 @@ class Session:
     def new_crash_dumps(self):
         """Crash dumps Northstar wrote to the profile since prepare(); older dumps are ignored."""
         logs = self.profile / 'logs'
-        if not logs.exists():
+        if self.old_dumps is None or not logs.exists():
             return []
         return sorted(p for p in logs.glob('*.dmp') if p.is_file() and p.name not in self.old_dumps)
 

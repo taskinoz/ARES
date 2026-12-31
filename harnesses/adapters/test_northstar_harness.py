@@ -301,6 +301,14 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((session.output / 'crash' / 'nsdump new.dmp').read_bytes(), b'new')
         self.assertFalse((session.output / 'crash' / 'nsdump old.dmp').exists())
 
+    def test_failure_before_start_does_not_report_old_crash_dumps(self):
+        session = self.session()
+        session.ensure_profile()
+        logs = session.profile / 'logs'
+        logs.mkdir()
+        (logs / 'nsdump old.dmp').write_bytes(b'old')
+        self.assertEqual(session.new_crash_dumps(), [])
+
     def test_existing_profile_backup_is_byte_identical(self):
         session = self.session()
         session.ensure_profile()

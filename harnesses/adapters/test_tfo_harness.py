@@ -329,6 +329,28 @@ class TfoHarnessTests(unittest.TestCase):
                     write_mod(root/'game',root/'maps',checks)
                 self.assertFalse((root/'game/Mods'/MOD).exists())
 
+    def test_the_maps_own_level_scripts_are_installed(self):
+        import tfo_harness
+        from unittest import mock
+        with process_directory() as folder:
+            root = Path(folder)
+            maps = root / 'mod/maps'
+            maps.mkdir(parents=True)
+            (maps / 'mp_x.bsp').write_bytes(b'')
+            levels = root / 'mod/scripts/vscripts/client/levels'
+            levels.mkdir(parents=True)
+            (levels / 'cl_mp_x.nut').write_text('// client')
+            (levels / 'cl_mp_other.nut').write_text('// another map')
+            base = root / 'game/Mods/TFORevive.Core/mod/scripts/vscripts'
+            base.mkdir(parents=True)
+            (base / '_mapspawn.nut').write_text('// base')
+            with mock.patch.object(tfo_harness, 'require_entity_sidecars'), mock.patch.object(tfo_harness, 'navigation_graph'):
+                mod = write_mod(root / 'game', maps, {})
+            scripts = mod / 'mod/scripts/vscripts'
+            self.assertEqual((scripts / 'client/levels/cl_mp_x.nut').read_text(), '// client')
+            self.assertFalse((scripts / 'client/levels/cl_mp_other.nut').exists())
+            self.assertFalse((scripts / 'mp/mp_x.nut').exists())
+
     def test_sequential_drops_are_opt_in(self):
         with process_directory() as folder:
             root = Path(folder)

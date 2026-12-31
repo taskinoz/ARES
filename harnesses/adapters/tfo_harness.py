@@ -896,6 +896,13 @@ def write_mod(game, maps, checks, capture_token=None, sound_files=None, repair_h
     if dialogue is not None:
         (scripts/'game_state_dialog.nut').write_bytes(dialogue)
     shutil.copytree(maps, mod/'mod/maps', ignore=shutil.ignore_patterns('*.map', '*.log', '*.json', '*.prt', '*.srf'))
+    # A packaged map's own level scripts: without its client script a map with megaturrets
+    # stops on "the index 'TurretPanelChanged' does not exist".
+    for bsp in maps.glob('*.bsp'):
+        for relative in (Path('mp')/f'{bsp.stem}.nut', Path('client/levels')/f'cl_{bsp.stem}.nut'):
+            if (level_script := maps.parent/'scripts/vscripts'/relative).is_file():
+                (scripts/relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(level_script, scripts/relative)
     for path, relative in materials:
         target = mod/'mod'/relative
         target.parent.mkdir(parents=True, exist_ok=True)
