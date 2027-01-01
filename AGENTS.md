@@ -32,6 +32,14 @@ interchangeable.
 
 ## Source of truth
 
+For map builds, model compilation or runtime failures, use the
+[diagnostic guide](docs/diagnosing-builds.md). Reuse exact paths and builds
+already supplied for this task. Ask only for missing or ambiguous details.
+Use a fresh output directory per attempt, including preparation. Check what
+actually loaded before changing code. If a retry repeats the same failure,
+isolate one variable and state what observation will distinguish the causes.
+Report load, gameplay, visual review and cleanup separately.
+
 - ARES owns cross-project conventions.
 - Upstream repositories own implementation details.
 - Upstream instructions take precedence inside their repository.

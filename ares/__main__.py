@@ -7,8 +7,8 @@ import sys
 
 # module, targets, kind, purpose
 CATALOGUE = [
-    ('ares.r1.mdl52', ['r1'], 'reader', 'Titanfall 1 MDL v52 summary (header, bones, sequences, companions)'),
-    ('ares.r2.mdl53', ['tfo', 'r2'], 'reader', 'Titanfall 2 MDL v53 header and section offsets'),
+    ('ares.r1.mdl52', ['r1', 'tfo'], 'reader', 'Titanfall 1 / Online MDL v52 summary (header, bones, sequences, companions)'),
+    ('ares.r2.mdl53', ['r2'], 'reader', 'Titanfall 2 MDL v53 header and section offsets'),
     ('ares.r5.mdl54', ['r5'], 'reader', 'Apex S0-S3 RMDL v54 (render, bones, sequences, animations; --target s0..s3)'),
     ('ares.source.ivp_phy', ['r1', 'tfo', 'r2'], 'reader', 'IVP PHY: standalone, embedded in v53, or beside a v52 model'),
     ('ares.r5.phy54', ['r5'], 'reader', 'early-Apex PHY: solids, convex hulls, keyvalues; hull checks'),

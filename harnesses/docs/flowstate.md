@@ -58,6 +58,9 @@ python harnesses/adapters/flowstate_harness.py --game "C:/Games/Flowstate" `
   disconnects with "There was a problem processing game logic". Server scripts
   over RCON also need typed locals (`entity p = ...`); `local p` fails with
   "Cannot call ... without compile-time type checking".
+- Use a new `--output` for every attempt, e.g. `reports/fs/prepare` then
+  `reports/fs/run-01`. An existing report.json is refused before staging.
+  Only views collected during this launch appear in the screenshot list.
 - `--prepare-only` builds the copy and the mod without launching. `--keep-open`
   leaves the game running (it then skips the Saved Games restore).
 

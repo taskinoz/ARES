@@ -12,7 +12,9 @@ description: Compile models with the registered Respawn compilers and validate t
 3. Compile into an isolated output folder.
 4. Check the output statically (`inspect-respawn-model`; for R5 collision,
    `validate-r5-collision`). When rebuilding an original, compare against it.
-5. Get runtime evidence with the target's harness (`run-harness`).
+5. Get runtime evidence with the target's harness (`run-harness`). For a
+   mismatch, verify a known-good fixture, loaded companions and animation
+   state before editing the compiler. See [diagnosis](../../../docs/diagnosing-builds.md).
 6. Report the compiler commit/hash, commands, checks and verification level.
 
 For additional compilers, query `python scripts/discover-tools.py --game r5 --capability model-compilation --json`.

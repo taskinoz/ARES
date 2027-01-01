@@ -459,12 +459,17 @@ def stop(process):
             process.kill()
 
 
+def captured_views(output, captured):
+    """Only include indices confirmed by this launch's token, in view order."""
+    return [output / f'view{i}.png' for i in sorted(captured, key=int)]
+
+
 def run(args, checks):
+    views = validate_views(checks.get('views'))
     runtime = prepare_runtime(args.game, args.runtime)
     # The runtime is the harness's own copy: its video list is replaced, the install's stays.
     videos = None if args.keep_startup_videos else skip_startup_videos(runtime / 'media')
     token = 'ares_' + secrets.token_hex(16)
-    views = validate_views(checks.get('views'))
     write_mod(runtime, views, token, checks.get('hide_hud', True), checks.get('relative_to_spawn', False),
               checks.get('cubemap_balls', False), checks.get('player_eye', False))
     report = {'map': args.map, 'playlist': args.playlist, 'runtime': str(runtime), 'events': [], 'errors': [],
@@ -558,7 +563,7 @@ def run(args, checks):
     (args.output / 'logs.txt').write_text(text, encoding='utf-8')
     report['events'] += [line.split('ARES_FS ', 1)[1].strip() for line in text.splitlines() if 'ARES_FS ' in line]
     report['errors'] += [line.strip() for line in text.splitlines() if 'SCRIPT ERROR' in line]
-    shots = sorted(args.output.glob('view*.png'), key=lambda p: int(re.sub(r'\D', '', p.name) or 0))
+    shots = captured_views(args.output, captured)
     report['screenshots'] = [p.name for p in shots]
     missing = sorted(set(map(str, range(len(views)))) - captured, key=int)
     if missing:
@@ -587,6 +592,9 @@ def main(argv=None):
     p.add_argument('--keep-startup-videos', action='store_true',
                    help="keep the runtime's startup videos (by default its media/startupvids.txt is emptied)")
     args = p.parse_args(argv)
+    # A monitor could mistake a previous prepare-only report for completion.
+    if (args.output / 'report.json').exists():
+        p.error('existing report.json: choose a fresh --output directory for each run')
     if not TOKEN.fullmatch(args.map) or not TOKEN.fullmatch(args.playlist):
         p.error('map and playlist must be plain identifiers')
     try:

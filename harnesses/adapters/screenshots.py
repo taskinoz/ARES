@@ -109,12 +109,18 @@ def frame_stats(path):
         gray = image.convert('L')
         stat = ImageStat.Stat(gray)
         small = gray.resize((9, 8))
-    pixels = list(small.getdata())
+        # Sample before interpolation so alternating dark checks retain their colour.
+        sample = image.convert('RGB').resize((128, 72), resample=0)
+        rgb = iter(sample.tobytes())
+        magenta = sum(min(r, b) >= 100 and min(r, b) > 4 * g
+                      for r, g, b in zip(rgb, rgb, rgb))
+    pixels = small.tobytes()
     bits = 0
     for row in range(8):
         for column in range(8):
             bits = (bits << 1) | (pixels[row * 9 + column] > pixels[row * 9 + column + 1])
-    return {'mean': round(stat.mean[0], 2), 'stddev': round(stat.stddev[0], 2), 'dhash': f'{bits:016x}'}
+    return {'mean': round(stat.mean[0], 2), 'stddev': round(stat.stddev[0], 2),
+            'dhash': f'{bits:016x}', 'magenta_percent': round(100 * magenta / (128 * 72), 2)}
 
 
 def frame_problems(stats):
@@ -132,7 +138,7 @@ def view_label(path, position):
 
 
 def review_frames(paths):
-    """Review captured views. Returns frames, errors (blank/black) and warnings (near-duplicates)."""
+    """Flag blank/black frames and warn about repeated views or possible missing materials."""
     review = {'frames': [], 'errors': [], 'warnings': []}
     if not paths:
         return review
@@ -152,6 +158,9 @@ def review_frames(paths):
         problems = frame_problems(stats)
         review['errors'] += [f'{label}: {problem}' for problem in problems]
         if not problems:  # blank frames all hash alike; they already failed
+            if stats['magenta_percent'] >= 5:
+                review['warnings'].append(
+                    f"{label}: {stats['magenta_percent']}% magenta; inspect for missing materials or intentional lighting")
             for other_label, other in seen:
                 if bin(int(stats['dhash'], 16) ^ int(other, 16)).count('1') <= DUPLICATE_BITS:
                     review['warnings'].append(f'{label}: nearly identical to {other_label}; check the camera moved')

@@ -35,6 +35,28 @@ class RuntimeTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_ignore_uncaptured_files_and_sort_numerically(self):
+        for index in (1, 2, 10):
+            (self.root / f'view{index}.png').touch()
+        self.assertEqual(fh.captured_views(self.root, {'10', '2'}),
+                         [self.root / 'view2.png', self.root / 'view10.png'])
+        self.assertEqual(fh.captured_views(self.root, set()), [])
+
+    def test_refuse_previous_report_before_staging(self):
+        report = self.root / 'report.json'
+        report.write_text('{"prepared_only": true}')
+        with self.assertRaises(SystemExit) as error:
+            fh.main(['--game', str(self.game), '--runtime', str(self.root / 'runtime'),
+                     '--map', 'mp_box', '--playlist', 'test', '--checks', 'unused.json',
+                     '--output', str(self.root)])
+        self.assertEqual(error.exception.code, 2)
+        self.assertEqual(report.read_text(), '{"prepared_only": true}')
+        self.assertFalse((self.root / 'runtime').exists())
+
+    def test_invalid_views_rejected_before_accessing_runtime(self):
+        with self.assertRaisesRegex(ValueError, 'views'):
+            fh.run(None, {'views': []})
+
     def test_assets_are_linked_and_written_folders_copied(self):
         runtime = fh.prepare_runtime(self.game, self.root / 'runtime')
         pak = runtime / 'paks' / 'Win64' / 'common.rpak'

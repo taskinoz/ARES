@@ -40,6 +40,12 @@ screenshots are `partial`.
 
 ## 2. Check the environment first
 
+- Use separate fresh output directories for preparation and each launch.
+  Flowstate refuses an existing report.json. Check process exit, map, errors,
+  completion and requested views. Review frame_warnings and open the images.
+  Magenta can indicate a missing material or an intentional effect. See the
+  [diagnostic guide](../../../docs/diagnosing-builds.md) for stalled or misleading runs.
+
 - Identify the runtime fork and exact build, not only the game. The Northstar
   adapter is not verified for Ion or Prime; Ion has its own isolated adapter with
   a native stock `mp_glitch` check (other Ion coverage is unvalidated), and Prime
@@ -52,8 +58,7 @@ screenshots are `partial`.
   location for R1Delta, TFO, Northstar, Ion, R5Reloaded or R5Flowstate; do not
   assume a common drive or folder. Northstar: `$ARES_R2_GAME`, or the folder
   that holds `NorthstarLauncher.exe`. Ion also needs `$ARES_ION_RELEASE` and a
-  separate `$ARES_ION_RUNTIME` (default `C:/Games/Titanfall2-Ion` for the
-  reported install).
+  separate `$ARES_ION_RUNTIME`. Confirm the isolated destination for this install.
 - List running game processes (`Get-CimInstance Win32_Process` for
   `NorthstarLauncher.exe`, `Titanfall2.exe`, `TFO.exe`, `Titanfall.exe`, `r5apex*`).
   **Never stop a process you didn't start.** A dedicated server may be serving

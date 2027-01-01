@@ -97,6 +97,17 @@ class ScreenshotTests(unittest.TestCase):
         self.assertEqual([f['path'] for f in review['frames']], [p.name for p in (good, moved, same, black, grey)])
         self.assertEqual(review['frames'][0]['problems'], [])
 
+    def test_magenta_checker_warns_without_failing_the_run(self):
+        path = self.root / 'view7.png'
+        image = Image.new('RGB', (128, 72))
+        image.putdata([(200, 10, 210) if (x // 4 + y // 4) % 2 else (0, 0, 0)
+                       for y in range(72) for x in range(128)])
+        image.save(path)
+        review = shots.review_frames([path])
+        self.assertEqual(review['errors'], [])
+        self.assertEqual(review['frames'][0]['magenta_percent'], 50)
+        self.assertIn('VIEW 7: 50.0% magenta', review['warnings'][0])
+
     def test_unreadable_frame_is_an_error(self):
         broken = self.root / 'view_0.png'
         broken.write_bytes(b'not an image')

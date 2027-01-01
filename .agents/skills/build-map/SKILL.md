@@ -22,9 +22,11 @@ instructions inside those repositories.
    Use traces at known floor heights, spawn probes at the spawn points, and
    views of the areas you changed.
 4. **Compare** with the previous build or a retail reference: the same checks
-   and the same view positions. Differences that appear only in the HUD mean
-   the world is unchanged.
-5. **Repeat** until both gates pass, then report what each gate showed.
+   and the same view positions. Confirm the packaged BSP and dependencies
+   reached the game. A matching view covers only visible surfaces.
+5. **Diagnose** with [the ARES guide](../../../docs/diagnosing-builds.md).
+   Check MRVN's tools/respawn/check_map.py and compare_bsp.py where available.
+   Hold lighting inputs constant and inspect the actual frames before claiming parity.
 
 ## Target notes
 

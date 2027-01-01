@@ -87,6 +87,11 @@ class Readers(unittest.TestCase):
 
 
 class Catalogue(unittest.TestCase):
+    def test_native_tfo_reader(self):
+        targets = {module: games for module, games, *_ in CATALOGUE}
+        self.assertIn('tfo', targets['ares.r1.mdl52'])
+        self.assertNotIn('tfo', targets['ares.r2.mdl53'])
+
     def test_every_module_imports_and_has_help(self):
         for module, targets, kind, purpose in CATALOGUE:
             with self.subTest(module=module):

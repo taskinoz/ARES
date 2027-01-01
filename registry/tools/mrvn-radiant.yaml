@@ -2,7 +2,7 @@ id: mrvn-radiant
 name: MRVN Radiant
 description: Mapping and level editing toolchain with Respawn-specific support.
 repository: https://github.com/taskinoz/MRVN-Radiant
-targets: [tfo, r2, r5]
+targets: [r1, tfo, r2, r5]
 categories: [maps, tooling]
 capabilities: [map-authoring, map-compilation]
 formats:
@@ -17,15 +17,16 @@ upstream:
   default_branch: respawn-format-research
   commit: 53fd03029f3e8f0b0b421cedaa6105c1506d9daf
   readme_path: README.md
-  agents_path: null
+  agents_path: AGENTS.md
   skills_path: null
   harness_path: null
   license: mixed
 verification:
   status: pending
-  last_checked: "2026-11-11"
+  last_checked: "2027-01-01"
   notes:
     - README confirms game support and map tooling focus.
+    - "Local MRVN-Radiant 8671e5667343e388fb013ccaba30ab1a85e70feb includes AGENTS.md and tools/respawn/build_map.py package_tf1. Static discovery only. Check the selected revision for these tools."
 inspection:
   checked_at: "2026-11-11T14:25:30Z"
   method: github-api-readme-commit
